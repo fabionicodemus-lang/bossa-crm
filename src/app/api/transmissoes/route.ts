@@ -168,7 +168,7 @@ export async function POST(request: Request) {
   let skippedNotBroker = 0;
   for (const lead of leads) {
     const phone = normalizeWaId(String(lead.phone ?? ''));
-    if (!phone || lead.opt_out || lead.automation_paused || seenPhones.has(phone)) {
+    if (!phone || lead.opt_out || (lead.automation_paused && kind !== 'corretor') || seenPhones.has(phone)) {
       skipped++;
       continue;
     }
@@ -198,7 +198,9 @@ export async function POST(request: Request) {
       status: 'queued',
     });
   }
-  if (!recipients.length) return NextResponse.json({ error: 'Nenhum contato elegível nas etapas selecionadas. Telefones inválidos, opt-outs e automações pausadas são excluídos.' }, { status: 409 });
+  if (!recipients.length) return NextResponse.json({ error: kind === 'corretor'
+    ? 'Nenhum corretor elegível nas etapas selecionadas. Confira telefones, descadastros e conflitos de identidade.'
+    : 'Nenhum contato elegível nas etapas selecionadas. Telefones inválidos, opt-outs e automações pausadas são excluídos.' }, { status: 409 });
 
   const { data: broadcast, error: broadcastError } = await admin.from('broadcasts').insert({
     organization_id: membership.organization_id,

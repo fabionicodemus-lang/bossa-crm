@@ -212,9 +212,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
       const optedOut = (identityRows ?? []).some((lead) => Boolean(lead.opt_out));
       const paused = (identityRows ?? []).some((lead) => Boolean(lead.automation_paused) && lead.id === recipient.lead_id);
-      // Na transferencia, "automation_paused" significa Nara pausada, nao
-      // revogacao do consentimento da campanha comercial original.
-      if (optedOut || (paused && !broadcast.source_browser_campaign_id)) {
+      // A pausa da IA não revoga o recebimento de transmissões manuais dos
+      // corretores nem o consentimento de uma campanha transferida.
+      if (optedOut || (paused && !broadcast.source_browser_campaign_id && broadcast.channel !== 'corretores')) {
         await admin.from('broadcast_recipients').update({
           status: 'skipped',
           error_message: optedOut ? 'Número descadastrado.' : 'Automação pausada para este contato.',

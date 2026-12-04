@@ -117,7 +117,8 @@ export default async function BroadcastsPage({
       stageCounts[key] = current;
       continue;
     }
-    if (lead.automation_paused) {
+    // A pausa do Plantão não bloqueia campanhas manuais para corretores.
+    if (lead.automation_paused && lead.kind !== 'corretor') {
       current.paused++;
       overall.paused++;
       stageCounts[key] = current;
