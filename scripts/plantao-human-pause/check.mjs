@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { processEcho } from '../../src/lib/whatsapp/webhookDispatcher.ts';
 import { whatsappCanStillReply } from '../../src/lib/whatsapp/aiTurnSafety.ts';
 import { makeDb } from '../nara-cadence/fakedb.mjs';
@@ -88,7 +89,7 @@ for (const extra of [{ kind: 'cliente' }, { automation_paused: true }, { opt_out
   { plantao_human_pause_until: new Date(clock + PLANTAO_HUMAN_PAUSE_MS).toISOString() }]) {
   assert.equal(plantaoResumedAfterHumanPause({ ...resumedBroker, ...extra }, clock), false);
 }
-function recoveryFixture({ answered = false, repaused = false, off = false } = {}) {
+function recoveryFixture({ answered = false, repaused = false, off = false, historical = false, stale = false } = {}) {
   globalThis.PAUSE_PROCESSED = [];
   globalThis.TEST_CHANNEL = { id: 'channel', organization_id: 'org', role: 'corretor' };
   const tables = {
@@ -99,6 +100,11 @@ function recoveryFixture({ answered = false, repaused = false, off = false } = {
       created_at: new Date(clock - 120_000).toISOString(), whatsapp_conversation_id: 'conversation', whatsapp_channel_id: 'channel' }],
     whatsapp_conversations: [{ id: 'conversation', lead_id: 'lead', channel_id: 'channel', window_expires_at: new Date(clock + 3600000).toISOString() }],
   };
+  if (historical) tables.messages[0].raw_payload = { source: 'whatsapp_business_app_history' };
+  if (stale) {
+    tables.leads[0].plantao_human_pause_until = new Date(clock - 25 * 3600000).toISOString();
+    tables.messages[0].created_at = new Date(clock - 25 * 3600000 - 60000).toISOString();
+  }
   if (answered) tables.messages.push({ id: 'answered', direction: 'out', created_at: new Date(clock - 60000).toISOString(), whatsapp_conversation_id: 'conversation' });
   const admin = makeDb(tables);
   admin.rpc = async (fn) => ({ data: fn === 'plantao_human_pause_candidates' ? [{ lead_id: 'lead' }] : false, error: null });
@@ -107,9 +113,20 @@ function recoveryFixture({ answered = false, repaused = false, off = false } = {
 const pending = recoveryFixture();
 assert.equal((await pending.run()).attempted, 1);
 assert.deepEqual(globalThis.PAUSE_PROCESSED, ['pending']);
-for (const options of [{ answered: true }, { repaused: true }, { off: true }]) {
+for (const options of [{ answered: true }, { repaused: true }, { off: true }, { historical: true }, { stale: true }]) {
   const fixture = recoveryFixture(options);
   assert.equal((await fixture.run()).attempted, 0);
   assert.deepEqual(globalThis.PAUSE_PROCESSED, []);
 }
 console.log('Thirty-minute boundary, renewed pause, negotiation stage, pending reply and off-hours recovery passed.');
+
+// Guard the application-to-database contract: successfully generated Plantão
+// turns are finalized before either an intentional no-reply or the send path.
+const processor = readFileSync(new URL('../../src/lib/whatsapp/webhookProcessor.ts', import.meta.url), 'utf8');
+const start = processor.indexOf('export async function processConversation');
+const usage = processor.indexOf('await recordAiUsage({', start);
+const mark = processor.indexOf("rpc('whatsapp_ai_turn_mark_processed'", usage);
+const noReply = processor.indexOf('const forceBroadcastReply =', usage);
+assert.ok(start >= 0 && usage > start && mark > usage && noReply > mark);
+assert.ok(processor.slice(usage, mark).includes('if (brokerConversation)'));
+console.log('Plantão: stale/history recovery excluded; generated turn finalized before no-reply path.');

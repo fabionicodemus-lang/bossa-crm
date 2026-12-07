@@ -18,13 +18,18 @@ export async function recoverPlantaoHumanPauses(admin: SupabaseClient) {
       const { data: lead, error: leadError } = await admin.from('leads').select('*').eq('id', candidate.lead_id).maybeSingle();
       if (leadError) throw leadError;
       if (!lead || !plantaoResumedAfterHumanPause(lead) || !await plantaoCanReplyNow(admin, lead.organization_id)) return;
-      const humanAt = new Date(Date.parse(lead.plantao_human_pause_until) - PLANTAO_HUMAN_PAUSE_MS).toISOString();
+      const cutoff = new Date(Math.max(
+        Date.parse(lead.plantao_human_pause_until) - PLANTAO_HUMAN_PAUSE_MS,
+        Date.now() - 24 * 60 * 60_000,
+      )).toISOString();
       const { data: source, error: sourceError } = await admin.from('messages')
-        .select('id,created_at,whatsapp_conversation_id,whatsapp_channel_id')
+        .select('id,created_at,whatsapp_conversation_id,whatsapp_channel_id,raw_payload')
         .eq('lead_id', lead.id).eq('direction', 'in').eq('sender_kind', 'lead')
-        .gt('created_at', humanAt).order('created_at', { ascending: false }).limit(1).maybeSingle();
+        .gt('created_at', cutoff).order('created_at', { ascending: false })
+        .order('id', { ascending: false }).limit(1).maybeSingle();
       if (sourceError) throw sourceError;
       if (!source?.whatsapp_conversation_id || !source.whatsapp_channel_id) return;
+      if (source.raw_payload?.source === 'whatsapp_business_app_history') return;
       const { data: answered, error: answeredError } = await admin.from('messages').select('id')
         .eq('whatsapp_conversation_id', source.whatsapp_conversation_id).eq('direction', 'out')
         .gte('created_at', source.created_at).limit(1).maybeSingle();

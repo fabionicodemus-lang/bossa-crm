@@ -848,6 +848,23 @@ export async function processConversation(args: {
     records: turn.usage_records ?? [],
   });
 
+  // A completed broker generation must never be billed again just because
+  // the hybrid decision or a final safety check intentionally suppresses the send.
+  // This does not mark the message as sent: the original active claim can still
+  // deliver its response, while a genuinely new inbound gets a fresh claim.
+  if (brokerConversation) {
+    try {
+      const { error: processedError } = await args.admin.rpc('whatsapp_ai_turn_mark_processed', {
+        p_conversation_id: args.conversation.id,
+        p_source_message_id: args.sourceMessageId,
+      });
+      if (processedError) throw processedError;
+    } catch (error) {
+      // Database retry cap remains the fallback; do not block a legitimate reply.
+      console.error('[plantao ai mark processed]', error);
+    }
+  }
+
   const forceBroadcastReply = shouldForceBroadcastReply(broadcastAction, Boolean(recentBroadcast));
   if (!shouldReply || ((decision.ownerMode !== 'ai' || !decision.aiEnabled) && !forceBroadcastReply)) {
     if (lead.kind === 'cliente') {
