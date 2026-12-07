@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { understandInboundMedia } from '@/lib/whatsapp/aiMediaUnderstanding';
+import { budgetedOpenAiResponses } from './ai-budget';
 
 type AdminClient = SupabaseClient;
 
@@ -216,6 +217,7 @@ function parseAnalysis(text: string): ProposalAnalysis {
 }
 
 async function analyzeConversation(args: {
+  admin: AdminClient;
   lead: LeadRow;
   messages: Array<MessageRow & { intelligenceText: string }>;
   developments: DevelopmentRow[];
@@ -303,7 +305,7 @@ Formato:
   "meeting_notes": ""
 }`;
 
-  const response = await fetch('https://api.openai.com/v1/responses', {
+  const response = await budgetedOpenAiResponses(args.admin,args.lead.organization_id,'inteligencia_comercial','analysis', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${key}`,
@@ -914,7 +916,7 @@ export async function processCommercialConversationMessage(
   ]);
   const developments = (developmentsData ?? []) as DevelopmentRow[];
   const units = (unitsData ?? []) as UnitRow[];
-  const analysis = await analyzeConversation({ lead, messages: enriched, developments, units });
+  const analysis = await analyzeConversation({ admin, lead, messages: enriched, developments, units });
   if (!analysis) {
     await markProcessed(admin, source, { relevant: true, analyzed: false });
     return { processed: true, reason: 'analysis_unavailable' };

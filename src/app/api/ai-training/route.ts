@@ -15,6 +15,7 @@ import {
   normalizeNaraKnowledge,
 } from '@/lib/nara-prompt-config';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { createAiBudgetGuard } from '@/lib/ai-budget';
 import { createClient } from '@/lib/supabase/server';
 import type { Lead } from '@/lib/types';
 
@@ -474,6 +475,7 @@ export async function POST(request: Request) {
     const config = body.config ? normalizeConfig(body.agent, body.config) : savedConfig;
     const lead = syntheticLead(body.agent, context.organizationId, String(body.scenario ?? ''));
     const aiContext = makeAiContext(config, examples, files);
+    aiContext.budget = createAiBudgetGuard(createAdminClient(), context.organizationId, 'treinamento');
     if (rawSimulationModel === 'gpt-6.1-sol' || rawSimulationModel === 'gpt-6.1-terra') {
       aiContext.model_override = rawSimulationModel;
     }

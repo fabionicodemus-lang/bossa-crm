@@ -34,6 +34,8 @@ export type AiTokenRates = { input: number; cached: number; write: number; outpu
 
 /** Tarifas USD por 1 milhão de tokens, Responses API, processamento Standard. */
 export function pricingFor(model: string): AiTokenRates {
+  if (model.startsWith('gpt-6.1-terra')) return { input: 1, cached: 0.05, write: 1.25, output: 5 };
+  if (model.startsWith('gpt-6-astra')) return { input: 10, cached: 1, write: 12.5, output: 50 };
   if (model.startsWith('gpt-6.1-sol')) return { input: 2, cached: 0.1, write: 2.5, output: 10 };
   if (model.startsWith('gpt-6-luna')) return { input: 0.1, cached: 0.01, write: 0.125, output: 0.5 };
   if (model.startsWith('gpt-5.6-luna')) return { input: 0.2, cached: 0.02, write: 0.25, output: 1.2 };

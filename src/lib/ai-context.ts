@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AiFileOption, AiTrainingContext } from './ai';
 import { normalizeNaraKnowledge } from './nara-prompt-config';
 import type { LeadKind } from './types';
+import { createAiBudgetGuard } from './ai-budget';
 
 export async function loadAiContext(
   admin: SupabaseClient,
@@ -51,6 +52,7 @@ export async function loadAiContext(
 
   return {
     config,
+    budget: createAiBudgetGuard(admin, organizationId, agent),
     examples: examplesResult.data ?? [],
     // AiFileOption mantém o contrato usado pelo motor. Os metadados extras de
     // validade/versão são preservados em runtime para o ranking contextual.

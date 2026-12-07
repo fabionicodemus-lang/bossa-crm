@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { generateAiTurn, openAiSettings, type AiFileOption, type AiTrainingContext, type AiUsageRecord } from '@/lib/ai';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { createAiBudgetGuard } from '@/lib/ai-budget';
 import type { Lead } from '@/lib/types';
 
 export const maxDuration = 60;
@@ -193,6 +195,7 @@ export async function POST(request: Request) {
     if (filesResult.error) throw filesResult.error;
 
     const aiContext: AiTrainingContext = {
+      budget: createAiBudgetGuard(createAdminClient(), context.organizationId, 'avaliacao'),
       config: configResult.data ?? null,
       examples: examplesResult.data ?? [],
       files: (filesResult.data ?? []) as AiFileOption[],

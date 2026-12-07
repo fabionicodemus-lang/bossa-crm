@@ -34,6 +34,11 @@ export default async function SettingsPage() {
                   desc: "Canais, conexões e integração Meta.",
                 },
                 {
+                  href: "/configuracoes/consumo-ia",
+                  label: "Consumo de IA",
+                  desc: "Orçamento diário, chamadas, tokens e custos por função.",
+                },
+                {
                   href: "/usuarios",
                   label: "Equipe e permissões",
                   desc: "Usuários e níveis de acesso ao CRM.",

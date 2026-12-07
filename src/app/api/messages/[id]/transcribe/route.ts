@@ -80,6 +80,7 @@ export async function POST(
       bytes,
       mimeType: descriptor.mime_type || audio.mimeType || response.headers.get('content-type') || 'audio/ogg',
       language: 'pt',
+      budget: { admin, organizationId: context.organization.id },
     });
     const now = new Date().toISOString();
     const enrichedPayload = {

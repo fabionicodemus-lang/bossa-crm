@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { transcribeAudio } from '@/lib/audio-transcription';
 import { aiModelRoutingSettings } from '@/lib/openai-model-routing';
+import { budgetedOpenAiResponses } from '@/lib/ai-budget';
 import { channelAccess, findChannelById } from '@/lib/whatsapp/channelService';
 import { fetchMetaMedia } from '@/lib/whatsapp/media';
 
@@ -50,12 +51,12 @@ function cachedTranscript(raw: Record<string, unknown> | null) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-async function describeImage(bytes: ArrayBuffer, mimeType: string) {
+async function describeImage(admin: SupabaseClient, organizationId: string, bytes: ArrayBuffer, mimeType: string) {
   const key = process.env.OPENAI_API_KEY?.trim();
   if (!key) throw new Error('OPENAI_API_KEY ausente para compreensão de imagem.');
   const model = aiModelRoutingSettings().light;
   const base64 = Buffer.from(bytes).toString('base64');
-  const response = await fetch('https://api.openai.com/v1/responses', {
+  const response = await budgetedOpenAiResponses(admin,organizationId,'midia','image', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -76,7 +77,7 @@ async function describeImage(bytes: ArrayBuffer, mimeType: string) {
       }],
     }),
     cache: 'no-store',
-  });
+  }, 16_384);
   const data = await response.json().catch(() => ({})) as {
     output?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
     error?: { message?: string };
@@ -118,13 +119,13 @@ export async function understandInboundMedia(args: {
         model = String(raw?.bossa_transcription_model || 'cached');
       } else {
         if (bytes.byteLength > 25 * 1024 * 1024) throw new Error('Áudio grande demais para transcrição automática.');
-        const result = await transcribeAudio({ bytes, mimeType: mime, language: 'pt' });
+        const result = await transcribeAudio({ bytes, mimeType: mime, language: 'pt', budget: { admin: args.admin, organizationId: args.organizationId } });
         understanding = `Áudio transcrito: ${result.text}`;
         model = result.model;
       }
     } else {
       if (bytes.byteLength > 12 * 1024 * 1024) throw new Error('Imagem grande demais para interpretação automática.');
-      const result = await describeImage(bytes, mime);
+      const result = await describeImage(args.admin,args.organizationId,bytes, mime);
       understanding = `Imagem recebida${ref.caption ? `, legenda: ${ref.caption}` : ''}. Conteúdo: ${result.text}`;
       model = result.model;
     }

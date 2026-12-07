@@ -17,6 +17,7 @@ import { asksProtectedCommercialDetail, isGeneralPriceRangeReply } from './nara-
 import type { NaraCommercialTurnContext } from './nara-unit-queries';
 import { adDevelopment, adOriginInstruction } from './nara-first-message';
 import type { Lead } from './types';
+import { AiBudgetError, conservativeInputTokens, type AiBudgetGuard } from './ai-budget';
 import { declaredFirstName, declinedTopics, enterpriseInFocus, explicitHumanRequest, purchaseIntent, refusesHandoff, qualificationPaused } from './nara-conversation-signals';
 
 export interface AiFileOption {
@@ -56,6 +57,8 @@ export interface AiTrainingContext {
   supervisor_instruction?: string | null;
   /** Allowed only by the authenticated training simulator; never set by WhatsApp. */
   model_override?: 'gpt-6.1-sol' | 'gpt-6.1-terra';
+  /** Trusted server-side budget guard, not part of the prompt or request body. */
+  budget?: AiBudgetGuard;
 }
 
 export interface AiUsageRecord {
@@ -168,6 +171,7 @@ type RequestOptions = {
   maxOutputTokens?: number;
   reasoningEffort?: string;
   verbosity?: string;
+  budget?: AiBudgetGuard;
 };
 
 type RequestResult = {
@@ -1263,7 +1267,12 @@ async function runRequest(options: RequestOptions): Promise<RequestResult> {
   const settings = openAiSettings();
   const payload = requestPayload(options);
   const preflight = await countInputTokens(options);
-  const response = await fetchJson('https://api.openai.com/v1/responses', payload, settings.timeoutMs);
+  const send = () => fetchJson('https://api.openai.com/v1/responses', payload, settings.timeoutMs);
+  const response = options.budget ? await options.budget({
+    model: options.model, requestKind: options.requestKind,
+    inputTokens: preflight.estimated ? conservativeInputTokens(payload) : preflight.tokens,
+    maxOutputTokens: options.maxOutputTokens || settings.maxOutputTokens,
+  }, send) : await send();
   const data = await response.json() as OpenAiResponse;
   if (!response.ok) throw new Error(data.error?.message || `OpenAI HTTP ${response.status}`);
   if (data.status === 'incomplete') {
@@ -1288,6 +1297,7 @@ async function runWithRetryAndFallback(
   buildOptions: (model: string, fallbackUsed: boolean) => RequestOptions,
   workload: AiWorkload = 'conversation',
   modelOverride?: AiTrainingContext['model_override'],
+  budget?: AiBudgetGuard,
 ): Promise<RequestResult> {
   const configured = selectAiModels(openAiSettings(), workload);
   const primary = modelOverride || configured.primary;
@@ -1295,13 +1305,14 @@ async function runWithRetryAndFallback(
   // candidate), otherwise an apparently successful A/B run is not reproducible.
   const fallback = modelOverride ? null : configured.fallback;
   const errors: string[] = [];
-  const primaryOptions = buildOptions(primary, false);
+  const primaryOptions = { ...buildOptions(primary, false), budget };
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       return await runRequest(primaryOptions);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof AiBudgetError) throw error;
       errors.push(`${primary} tentativa ${attempt + 1}: ${message}`);
       if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 800));
     }
@@ -1309,9 +1320,10 @@ async function runWithRetryAndFallback(
 
   if (fallback) {
     try {
-      return await runRequest(buildOptions(fallback, true));
+      return await runRequest({ ...buildOptions(fallback, true), budget });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof AiBudgetError) throw error;
       errors.push(`${fallback}: ${message}`);
     }
   }
@@ -1321,6 +1333,7 @@ async function runWithRetryAndFallback(
 
 async function summarizeOldHistory(
   history: ChatMessage[],
+  budget?: AiBudgetGuard,
 ): Promise<{ summary: string; recent: ChatMessage[]; usage: AiUsageRecord }> {
   const old = history.slice(0, -RECENT_MESSAGES_TO_KEEP);
   const recent = history.slice(-RECENT_MESSAGES_TO_KEEP);
@@ -1337,7 +1350,7 @@ async function summarizeOldHistory(
     maxOutputTokens: 700,
     reasoningEffort: 'low',
     verbosity: 'low',
-  }), 'background');
+  }), 'background', undefined, budget);
   console.info(`[openai context] compactação aplicada: ${old.length} mensagens resumidas; ${recent.length} mantidas integralmente.`);
   return { summary: result.outputText.trim(), recent, usage: result.usage };
 }
@@ -1356,7 +1369,7 @@ export async function generateAiTurn(
   let effectiveHistory = history;
 
   if (history.length > MAX_HISTORY_BEFORE_COMPACTION) {
-    const compact = await summarizeOldHistory(history);
+    const compact = await summarizeOldHistory(history, context.budget);
     summary = compact.summary;
     effectiveHistory = compact.recent;
     usageRecords.push(compact.usage);
@@ -1374,7 +1387,7 @@ export async function generateAiTurn(
       fallbackUsed,
       promptCacheKey: explicitCache ? `bossa:${lead.organization_id}:${lead.kind}:v1` : undefined,
     };
-  }, 'conversation', context.model_override);
+  }, 'conversation', context.model_override, context.budget);
   usageRecords.push(result.usage);
 
   try {
