@@ -1,6 +1,11 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { audioActualUsd, audioBudgetEstimate, reserveAiBudget, settleAiBudget } from './ai-budget';
+
 type OpenAiTranscriptionResponse = {
   text?: string;
   error?: { message?: string } | null;
+  duration?: number;
+  usage?: { seconds?: number; duration?: number };
 };
 
 function required(name: string) {
@@ -25,6 +30,7 @@ export async function transcribeAudio(input: {
   bytes: ArrayBuffer;
   mimeType: string;
   language?: string;
+  budget?: { admin: SupabaseClient; organizationId: string };
 }) {
   // Modelo especializado somente para transformar fala em texto. A resposta ao
   // contato é produzida pelo modelo principal (Sol), com fallback Luna.
@@ -37,13 +43,23 @@ export async function transcribeAudio(input: {
   form.append('language', input.language || 'pt');
   form.append('response_format', 'json');
 
-  const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+  const estimate = input.budget ? audioBudgetEstimate(model,input.bytes) : null;
+  const reservation = input.budget && estimate ? await reserveAiBudget(input.budget.admin,input.budget.organizationId,'midia','audio',model,estimate.estimatedUsd) : null;
+  let response: Response;
+  try {
+    response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${required('OPENAI_API_KEY')}` },
     body: form,
     cache: 'no-store',
-  });
+    signal: AbortSignal.timeout(55_000),
+    });
+  } catch (error) {
+    if (input.budget && reservation) await settleAiBudget(input.budget.admin,input.budget.organizationId,reservation,{actualUsd:null,model});
+    throw error;
+  }
   const data = await response.json().catch(() => ({})) as OpenAiTranscriptionResponse;
+  if (input.budget && reservation && estimate) await settleAiBudget(input.budget.admin,input.budget.organizationId,reservation,{actualUsd:response.ok ? audioActualUsd(model,estimate,data) : null,model});
   if (!response.ok) {
     throw new Error(data.error?.message || `OpenAI transcrição: HTTP ${response.status}`);
   }
