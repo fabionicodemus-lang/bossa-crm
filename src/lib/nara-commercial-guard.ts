@@ -3,6 +3,7 @@ import { enterpriseInFocus, financialNegotiationIntent, withoutPhysicalEntranceT
 import { naraConversationLanguage, type NaraLanguage } from './nara-language';
 import { isCompletePaymentQuote, paymentQuoteLabel, type PaymentTableId, type PaymentTableQuote, type PaymentTableOption } from './unit-payment-tables';
 import { directPurchaseCents, isPurchaseRelationshipAnswer } from './nara-direct-purchase';
+import { naraDevelopmentOverview } from './nara-development-overview';
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
@@ -713,6 +714,12 @@ export function protectNaraCommercialReply(
 ): NaraCommercialGuardResult {
   const latest = lastUserText(history);
   const quoteRequested = asksForQuote(latest);
+  const overview = !commercial?.blocked_reason && commercial?.status !== 'blocked'
+    ? naraDevelopmentOverview(history, options.enterprise) : null;
+  if (overview && !quoteRequested && naraReplyNeedsCommercialProtection(reply, history)) {
+    return { reply: overview, changed: reply !== overview, commercial: false,
+      reasons: ['development_overview_before_unsolicited_price'], source: 'model' };
+  }
   if (isNaraAlternativePaymentProposal(latest)) {
     const language = options.language ?? naraConversationLanguage(history);
     const safeReply = language === 'en'

@@ -3,6 +3,9 @@
 // mocked before execution; the test never contacts OpenAI, a database or WhatsApp.
 import assert from 'node:assert/strict';
 import { generateAiTurn } from '../src/lib/ai-v120.ts';
+import { loadNaraCommercialTurnContext } from '../src/lib/nara-unit-queries.ts';
+import { isNaraDevelopmentOverviewRequest, naraDevelopmentOverview } from '../src/lib/nara-development-overview.ts';
+import { buildNaraFollowupText } from '../src/lib/nara-followup-context.ts';
 import {
   enforceNaraReplyGuardrails,
   isUnverifiedCommercialFile,
@@ -379,6 +382,69 @@ try {
       const { result } = await runScenario({ history, context, output });
       assert.deepEqual(result.attachment_ids, [plan.id]);
     }
+  });
+
+  await accept('Pedido do site apresenta Soul, Flow e Alma sem preço ou consulta desnecessária', async () => {
+    const db = { from() { throw new Error('An overview must not query stock or prices'); } };
+    for (const project of ['Soul Residence', 'Flow Aptos', 'Alma Seahouses']) {
+      const message = `Olá! Quero saber mais sobre o apartamento disponível no ${project}. (ref. H68RRA)`;
+      const history = [user(message)];
+      assert.equal(await loadNaraCommercialTurnContext(db, 'integration-org', lead, history), null);
+      // Even an old model response that consists only of a price must be repaired.
+      const { result } = await runScenario({ history, context: { commercial: currentCommercial() },
+        output: aiTurn('O valor da unidade 1602 é R$ 1.234.567,89.') });
+      assert.match(result.reply, new RegExp(project));
+      assert.match(result.reply, /suítes/);
+      assert.match(result.reply, /morar, aproveitar nas férias ou investir\?/);
+      assert.doesNotMatch(result.reply, /R\$|valor de tabela|unidade 1602|não consegui confirmar/);
+      assert.equal(result.handoff, false);
+      assert.equal(naraReplyQuestionCount(result.reply), 1);
+      if (project.startsWith('Soul')) assert.match(result.reply, /Itapema.*entregue/);
+      if (project.startsWith('Flow')) assert.match(result.reply, /800 m.*novembro de 2027/);
+    }
+  });
+
+  await accept('Qualificação conhecida, recusa e mudança de empreendimento são respeitadas', async () => {
+    const history = [user('Procuro para morar.'), assistant('Você pode conhecer nossas opções.'), user('Quero conhecer o Flow')];
+    const { result } = await runScenario({ history, output: aiTurn('O Flow custa R$ 900 mil.') });
+    assert.doesNotMatch(result.reply, /morar, aproveitar|R\$/);
+    assert.match(result.reply, /Quantas suítes/);
+    const declined = naraDevelopmentOverview([user('Quero conhecer o Soul, mas estou só pesquisando, sem perguntas.')]);
+    assert.ok(declined?.includes('Soul Residence'));
+    assert.doesNotMatch(declined, /\?/);
+    const alreadyAsked = naraDevelopmentOverview([user('Quero conhecer o Soul'), assistant('Você procura para morar ou investir?'), user('Quero saber mais sobre o Flow')]);
+    assert.match(alreadyAsked, /Flow Aptos/);
+    assert.doesNotMatch(alreadyAsked, /Soul|morar.*investir\?/);
+  });
+
+  await accept('Pedido objetivo de preço, condições, material ou humano não vira apresentação', async () => {
+    for (const message of [
+      'Quero saber mais sobre o Flow. Qual o preço?',
+      'Quero conhecer o Soul, quanto custa?',
+      'Tenho interesse no Flow. Qual a entrada?',
+      'Quero saber mais sobre o Soul. Quero falar com uma pessoa.',
+      'Quero saber mais sobre a planta do Flow',
+      'Quero saber mais sobre a unidade 1602 do Flow',
+      'Quero saber mais sobre o lazer do Flow',
+      'Quero saber mais sobre o Flow e agendar uma visita',
+    ]) assert.equal(isNaraDevelopmentOverviewRequest(message), false, message);
+    const history = [user('Quero saber mais sobre o Flow. Quanto custa a unidade 1602?')];
+    const { result } = await runScenario({ history, context: { commercial: currentCommercial() }, output: aiTurn('O preço é R$ 999 mil.') });
+    assert.match(result.reply, /1\.234\.567,89/);
+    assert.doesNotMatch(result.reply, /999 mil/);
+    assert.equal(result.handoff, false);
+    assert.equal(naraDevelopmentOverview([user('Sou corretor e quero conhecer o Soul')]), null);
+  });
+
+  await accept('Referência do site não vira unidade; retomada reconhece Soul Residence', async () => {
+    assert.equal(isNaraDevelopmentOverviewRequest('Quero saber mais sobre o Soul. (ref. 1402)'), true);
+    const followup = buildNaraFollowupText({ lead: { enterprise: 'Soul Residence' }, language: 'pt_BR' });
+    assert.equal(followup.context, 'product');
+    assert.match(followup.body, /Sobre o Soul.*plantas/);
+    assert.doesNotMatch(followup.body, /de onde paramos|enviei|R\$/);
+    const fromJourney = buildNaraFollowupText({ lead: { metadata: { nara_journey: { schema_version: 1, last_client_request: 'Quero saber mais sobre o Soul Residence' } } }, language: 'pt_BR' });
+    assert.equal(fromJourney.context, 'product');
+    assert.match(fromJourney.body, /Soul/);
   });
 
   assert.equal(unexpectedNetworkCalls, 0);
