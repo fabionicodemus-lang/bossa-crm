@@ -35,6 +35,7 @@ import {
 } from '@/lib/nara-broadcast-response';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { chooseCanonicalLeadForWhatsApp } from '@/lib/contact-identity';
+import { inboundContactNameUpdate } from '@/lib/whatsapp/contactName';
 import type { Lead, LeadKind } from '@/lib/types';
 import { handleAiFailure as recordAiFailure, resolveAiChannelFailure } from '@/lib/whatsapp/aiFailure';
 import type { WhatsAppMediaType, WhatsAppMessageCategory } from '@/lib/whatsapp/channelProvider';
@@ -64,11 +65,6 @@ import type {
 import { metaTimestamp, metaWaId, normalizeWaId, phoneMatchVariants } from '@/lib/whatsapp/utils';
 
 type AdminClient = ReturnType<typeof createAdminClient>;
-
-function declaredName(text: string): string {
-  const match = text.match(/\b(?:sou|me chamo|meu nome (?:é|e)|aqui é|aqui e|soy|me llamo|mi nombre (?:es|e)|i'm|i am|my name is)\s+(?:a\s+|o\s+)?([\p{L}'’-]{2,})(?:\s+[\p{L}'’-]+){0,2}/iu);
-  return match?.[1]?.trim() ?? '';
-}
 
 function paymentMethodFromText(text: string): string {
   const value = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR');
@@ -1290,7 +1286,6 @@ async function persistInboundMessage(args: {
   }
 
   const attribution = mergeMetaAdAttribution(lead.metadata, args.message.referral, createdAt);
-  const selfDeclaredName = declaredName(body);
   const contactTime = extractContactTimePreference(body, new Date(createdAt));
   const paymentMethod = paymentMethodFromText(body);
   const metadata = {
@@ -1306,13 +1301,8 @@ async function persistInboundMessage(args: {
     } : {}),
     ...(paymentMethod ? { payment_method: paymentMethod } : {}),
   };
-  const currentNameLooksGeneric = !lead.name
-    || lead.name === lead.phone
-    || /^lead\b/i.test(String(lead.name))
-    || /^\d{10,15}$/.test(String(lead.name));
   await args.admin.from('leads').update({
-    name: selfDeclaredName
-      || (currentNameLooksGeneric && args.contactName ? args.contactName : lead.name),
+    ...inboundContactNameUpdate(lead, args.contactName, body),
     source: attribution.firstAttribution && attribution.sourceLabel ? attribution.sourceLabel : lead.source,
     last_inbound_at: createdAt,
     metadata,
