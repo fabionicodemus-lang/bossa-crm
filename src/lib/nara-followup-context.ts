@@ -77,11 +77,12 @@ export function naraFollowupContactBlock(lead: NaraFollowupLead, now: Date, fall
 
 function knownEnterprise(lead: NaraFollowupLead) {
   const extracted = object(object(lead.metadata).ai_extracted);
-  const supplied = text(extracted.enterprise) || text(lead.enterprise);
+  const supplied = text(extracted.enterprise) || text(lead.enterprise)
+    || text(journeyFor(lead).last_client_request).match(/\b(?:soul|flow|alma)\b/i)?.[0] || '';
   const value = supplied.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   if (/^flow(?: aptos)?$/.test(value)) return 'Flow';
   if (/^alma(?: sea ?houses)?$/.test(value)) return 'Alma';
-  if (value === 'soul') return 'Soul';
+  if (/^soul(?: residence)?$/.test(value)) return 'Soul';
   if (value === 'jazz') return 'Jazz';
   return '';
 }
@@ -179,9 +180,9 @@ export function buildNaraFollowupText(args: {
       en: `Can we continue our conversation${enProduct} from where we left off?`,
     },
     product: {
-      pt_BR: `Sobre o ${enterprise}, quer retomar a dúvida que ficou pendente?`,
-      es: `Sobre ${enterprise}, ¿quieres retomar la duda pendiente?`,
-      en: `About ${enterprise}, would you like to revisit your remaining question?`,
+      pt_BR: `Sobre o ${enterprise}, posso te ajudar a comparar as plantas e entender como os espaços funcionam para o que você procura. O que é mais importante para você no apartamento?`,
+      es: `Sobre ${enterprise}, puedo ayudarte a comparar las plantas y entender cómo los espacios se adaptan a lo que buscas. ¿Qué es lo más importante para ti en el departamento?`,
+      en: `About ${enterprise}, I can help you compare the layouts and see how the spaces suit your plans. What matters most to you in an apartment?`,
     },
     generic: {
       pt_BR: 'Quer retomar nossa conversa de onde paramos?',

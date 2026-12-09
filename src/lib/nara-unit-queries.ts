@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Lead } from './types';
 import { isAssistedSaleSignal, isBrokerRoutingSignal, isCurrentCustomerSignal } from './nara-contact-routing';
 import { adDevelopment } from './nara-first-message';
+import { isNaraDevelopmentOverviewRequest } from './nara-development-overview';
 import { isNaraAlternativePaymentProposal, isNaraArchitecturalEntranceQuestion, isNaraMarketInformationQuestion } from './nara-commercial-guard';
 import { cashPriceCents, paymentQuoteLabel, paymentTableOptions, PAYMENT_TABLE_TERMS, readPaymentTablePolicy, unitPaymentTables, type PaymentTableQuote, type PaymentTableOption } from './unit-payment-tables';
 import { directPurchaseCents, directPurchaseQuote, hasDirectPurchasePolicy, purchaseRelationship, type DirectPurchaseCondition, type PurchaseRelationship } from './nara-direct-purchase';
@@ -800,6 +801,9 @@ export async function loadNaraCommercialTurnContext(
   const consultedAt = new Date().toISOString();
   const blockedReason = blockedCommercialProfile(lead, history);
   if (blockedReason) return blockedCommercialContext(blockedReason, consultedAt);
+  // "Quero saber mais sobre o apartamento disponível" is a site enquiry,
+  // not consent to select the cheapest unit and lead with its price.
+  if (lead.kind !== 'corretor' && isNaraDevelopmentOverviewRequest(latest)) return null;
   const relationship = purchaseRelationship(lead, history);
   if (isNaraArchitecturalEntranceQuestion(latest) || isNaraAlternativePaymentProposal(latest)
     || isNaraMarketInformationQuestion(latest)) return null;
@@ -807,7 +811,8 @@ export async function loadNaraCommercialTurnContext(
   const hasCurrentRequest = hasCommercialSignal(latest) || latestUnits.length > 0;
   // O histórico indica o assunto a consultar novamente, nunca os valores autorizados.
   const continuesPriceConversation = !hasCurrentRequest && (
-    history.some((item) => item.role === 'user' && (hasCommercialSignal(item.content) || unitCodesFromMessage(item.content).length > 0))
+    history.some((item) => item.role === 'user' && !isNaraDevelopmentOverviewRequest(item.content)
+      && (hasCommercialSignal(item.content) || unitCodesFromMessage(item.content).length > 0))
     || history.some((item) => item.role === 'assistant' && /R\$\s*\d/.test(item.content))
   );
   if (!hasCurrentRequest && !continuesPriceConversation) return null;
