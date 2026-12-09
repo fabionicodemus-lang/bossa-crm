@@ -390,6 +390,9 @@ try {
       const message = `Olá! Quero saber mais sobre o apartamento disponível no ${project}. (ref. H68RRA)`;
       const history = [user(message)];
       assert.equal(await loadNaraCommercialTurnContext(db, 'integration-org', lead, history), null);
+      assert.equal(await loadNaraCommercialTurnContext(db, 'integration-org', lead, [
+        ...history, assistant('Você procura para morar ou investir?'), user('Para morar.'),
+      ]), null, 'answering qualification must not resume a nonexistent price conversation');
       // Even an old model response that consists only of a price must be repaired.
       const { result } = await runScenario({ history, context: { commercial: currentCommercial() },
         output: aiTurn('O valor da unidade 1602 é R$ 1.234.567,89.') });

@@ -811,7 +811,8 @@ export async function loadNaraCommercialTurnContext(
   const hasCurrentRequest = hasCommercialSignal(latest) || latestUnits.length > 0;
   // O histórico indica o assunto a consultar novamente, nunca os valores autorizados.
   const continuesPriceConversation = !hasCurrentRequest && (
-    history.some((item) => item.role === 'user' && (hasCommercialSignal(item.content) || unitCodesFromMessage(item.content).length > 0))
+    history.some((item) => item.role === 'user' && !isNaraDevelopmentOverviewRequest(item.content)
+      && (hasCommercialSignal(item.content) || unitCodesFromMessage(item.content).length > 0))
     || history.some((item) => item.role === 'assistant' && /R\$\s*\d/.test(item.content))
   );
   if (!hasCurrentRequest && !continuesPriceConversation) return null;
