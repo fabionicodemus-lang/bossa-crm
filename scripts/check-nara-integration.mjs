@@ -107,7 +107,7 @@ function assertRequestContract(request) {
   assert.equal(Object.hasOwn(request, 'top_p'), false);
 }
 
-async function runScenario({ history, context = {}, output, failPrimary = false, modelOverride = null }) {
+async function runScenario({ history, context = {}, output, failPrimary = false, modelOverride = null, expectedModel = "gpt-6.1-sol" }) {
   const previousFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (url, init) => {
@@ -121,7 +121,7 @@ async function runScenario({ history, context = {}, output, failPrimary = false,
     }
     assert.equal(destination.pathname, '/v1/responses', 'unexpected endpoint is blocked by the mock');
     assertRequestContract(body);
-    if (failPrimary && body.model === 'gpt-6.1-sol') {
+    if (failPrimary && body.model === expectedModel) {
       return Response.json({ error: { message: 'Simulated primary failure.' } }, { status: 503 });
     }
     return Response.json(responseEnvelope(body.model, output, requests.length));
@@ -139,8 +139,8 @@ async function runScenario({ history, context = {}, output, failPrimary = false,
     assert.equal(counts.length, generations.length);
     if (!failPrimary) {
       assert.equal(generations.length, 1, 'post-processing must not ask a model to shorten/rewrite the answer');
-      assert.equal(generations[0].body.model, modelOverride || 'gpt-6.1-sol');
-      assert.equal(result.model_used, modelOverride || 'gpt-6.1-sol');
+      assert.equal(generations[0].body.model, modelOverride || expectedModel);
+      assert.equal(result.model_used, modelOverride || expectedModel);
       assert.equal(result.usage_records?.length, 1);
       assert.equal(result.usage_records[0].fallback_used, false);
     }
@@ -177,6 +177,22 @@ try {
     assert.equal(settings.verbosity, 'low');
   });
 
+  await accept('WhatsApp usa Sol para apresentação e Astra para objeção, com retorno ao Sol se o Astra falhar', async () => {
+    const context = { liveSales:true };
+    const intro = await runScenario({
+      history: conversation('Quero conhecer o Flow'), context, expectedModel:'gpt-6.2-sol',
+      output:aiTurn('Posso te mostrar as plantas do Flow.'),
+    });
+    assert.match(JSON.stringify(intro.generations[0].body.input), /Venda consultiva/);
+    const negotiation = {
+      history:conversation('Achei caro e preciso vender meu imóvel primeiro.'), context,
+      expectedModel:'gpt-6.3-astra', output:aiTurn('Entendi, a venda do seu imóvel faz diferença no prazo.'),
+    };
+    await runScenario(negotiation);
+    const backup = await runScenario({...negotiation, failPrimary:true});
+    assert.deepEqual(backup.generations.map(r=>r.body.model),['gpt-6.3-astra','gpt-6.2-sol']);
+    assert.equal(backup.result.usage_records[0].fallback_used,true);
+  });
   await accept('Fluxo completo preserva explicação longa e duas perguntas com uma geração', async () => {
     const reply = 'Para comparar as plantas, olhe como sua família usa a sala, se gosta de cozinhar junto e se precisa de um canto tranquilo para trabalhar. Depois, observe a circulação entre os ambientes e a posição dos quartos. Essas escolhas ajudam a entender o que combina com a rotina de vocês, sem precisar decidir tudo agora. Você costuma receber amigos em casa? Precisa de um espaço de trabalho separado?';
     assert.ok(naraReplyWordCount(reply) > 45);

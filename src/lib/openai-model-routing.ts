@@ -25,6 +25,14 @@ export function selectAiModels(settings: AiModelRoutingSettings, workload: AiWor
   return { primary, fallback };
 }
 
+/** Production sales uses its own route. Explicit simulator overrides remain isolated. */
+export function salesModels(strategic: boolean, settings: AiModelRoutingSettings) {
+  const sol = 'gpt-6.2-sol';
+  return strategic
+    ? { primary: 'gpt-6.3-astra', fallback: sol }
+    : { primary: sol, fallback: settings.primary !== sol ? settings.primary : settings.fallback };
+}
+
 /** O cache explícito é compatível com GPT-5.6 e modelos posteriores. */
 export function supportsExplicitCaching(model: string): boolean {
   return /^gpt-(?:5\.(?:[6-9]|\d{2,})|(?:[6-9]|[1-9]\d)(?:\.\d+)?)(?:-|$)/.test(model);
@@ -36,7 +44,8 @@ export type AiTokenRates = { input: number; cached: number; write: number; outpu
 export function pricingFor(model: string): AiTokenRates {
   if (model.startsWith('gpt-6.1-terra')) return { input: 1, cached: 0.05, write: 1.25, output: 5 };
   if (model.startsWith('gpt-6-astra')) return { input: 10, cached: 1, write: 12.5, output: 50 };
-  if (model.startsWith('gpt-6.1-sol')) return { input: 2, cached: 0.1, write: 2.5, output: 10 };
+  if (model.startsWith('gpt-6.3-astra')) return { input: 8, cached: 0.4, write: 10, output: 40 };
+  if (model.startsWith('gpt-6.2-sol') || model.startsWith('gpt-6.1-sol')) return { input: 2, cached: 0.1, write: 2.5, output: 10 };
   if (model.startsWith('gpt-6-luna')) return { input: 0.1, cached: 0.01, write: 0.125, output: 0.5 };
   if (model.startsWith('gpt-5.6-luna')) return { input: 0.2, cached: 0.02, write: 0.25, output: 1.2 };
   if (model.startsWith('gpt-5.6-terra')) return { input: 2, cached: 0.2, write: 2.5, output: 12 };

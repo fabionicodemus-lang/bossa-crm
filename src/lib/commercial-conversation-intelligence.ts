@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { understandInboundMedia } from '@/lib/whatsapp/aiMediaUnderstanding';
 import { budgetedOpenAiResponses } from './ai-budget';
+import { queueInboundProposal } from './whatsapp/brokerAfterHoursAlert';
 
 type AdminClient = SupabaseClient;
 
@@ -21,6 +22,7 @@ type LeadRow = {
   organization_id: string;
   kind: 'cliente' | 'corretor' | 'geral';
   name: string;
+  phone: string | null;
   company: string | null;
   enterprise: string | null;
   stage: string;
@@ -858,7 +860,7 @@ export async function processCommercialConversationMessage(
 
   const { data: leadData, error: leadError } = await admin
     .from('leads')
-    .select('id,organization_id,kind,name,company,enterprise,stage,owner_id,metadata')
+    .select('id,organization_id,kind,name,phone,company,enterprise,stage,owner_id,metadata')
     .eq('id', source.lead_id)
     .maybeSingle();
   if (leadError) throw leadError;
@@ -916,6 +918,15 @@ export async function processCommercialConversationMessage(
   ]);
   const developments = (developmentsData ?? []) as DevelopmentRow[];
   const units = (unitsData ?? []) as UnitRow[];
+  // Only live inbound messages marked by our webhook. Never alert on a historic import,
+  // a campaign, a sent proposal, or an old offer repeated in the conversation summary.
+  const channel = source.raw_payload?.bossa_offer_channel;
+  const received = source.direction === 'in' && source.sender_kind === 'lead'
+    && (channel === 'cliente' || channel === 'corretor') && lead.organization_id === source.organization_id;
+  const currentText = enriched.find(item => item.id === source.id)?.intelligenceText || source.body;
+  if (received && typeof channel === 'string') {
+    await queueInboundProposal(admin, lead, channel, source.id, currentText);
+  }
   const analysis = await analyzeConversation({ admin, lead, messages: enriched, developments, units });
   if (!analysis) {
     await markProcessed(admin, source, { relevant: true, analyzed: false });
@@ -934,6 +945,11 @@ export async function processCommercialConversationMessage(
     development = matchDevelopment(analysis.development_name, developments);
     if (development) unit = matchUnit(analysis.unit_code, development.id, units);
     if (development) {
+      if (received && typeof channel === 'string' && analysis.proposal_direction === 'received_by_bossa'
+          && /\d|\b(?:oferta|entrada|permuta|proposta)\b/i.test(currentText)) {
+        await queueInboundProposal(admin, lead, channel, source.id,
+          'Proposta identificada na análise comercial. Conferir no CRM. ' + currentText);
+      }
       const saved = await saveProposal({
         admin,
         lead,
