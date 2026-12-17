@@ -14,9 +14,9 @@ for (const text of ['Prefiro entrada maior e prazo curto', 'Estou esperando vend
   assert.equal(salesModels(strategicTurn([user(text)]),settings).primary,'gpt-6.3-astra', text);
   assert.equal(proposalSignal(text),false,text);
 }
-for (const text of ['não tenho proposta', 'sem proposta', 'me envia o modelo de proposta?', 'tem retorno da proposta?', 'Como enviar uma proposta?', 'Qual a entrada e quantas parcelas para R$ 800 mil?']) assert.equal(proposalSignal(text),false,text);
+for (const text of ['Obrigada por mandar as propostas!', 'Pode me enviar uma proposta?', 'Setor de suprimentos, aceita permuta por R$ 400 mil e quer uma proposta', 'não tenho proposta', 'sem proposta', 'me envia o modelo de proposta?', 'tem retorno da proposta?', 'Como enviar uma proposta?', 'Qual a entrada e quantas parcelas para R$ 800 mil?']) assert.equal(proposalSignal(text),false,text);
 const lead = {id:'lead', name:'Exemplo', organization_id:'org', enterprise:'Flow', phone:'000', ai_enabled:false,owner_mode:'human'};
-for (const text of ['Segue proposta da 1802', 'Contraproposta 750 mil', 'Ofereço 720 mil à vista', 'Aceitam R$ 700.000?', 'Entrada 300 mil e 36 parcelas', '[Documento: proposta_1802.pdf]', 'Áudio transcrito: fecho por 750 mil', 'Mi propuesta para la unidad']) {
+for (const text of ['Segue proposta da 1802', 'Contraproposta 750 mil', 'Ofereço 720 mil à vista', 'Aceitam R$ 700.000?', 'Faz por R$ 710000?', 'Tenho uma proposta para um cliente, teria algum imóvel?', 'Entrada 300 mil e 36 parcelas', '[Documento: proposta_1802.pdf]', 'Áudio transcrito: fecho por 750 mil', 'Mi propuesta para la unidad']) {
   assert.equal(strategicTurn([user(text)]),true,text);
   for (const role of ['cliente','corretor']) {
     const job = offerJob(lead, role, 'one', text);
