@@ -23,6 +23,8 @@ type AlertJob = {
   broker_phone: string;
   status: string;
   attempts: number;
+  alert_key: string;
+  updated_at: string;
 };
 
 type AlertSettings = {
@@ -46,6 +48,13 @@ const TEMPLATE = {
   ],
 };
 
+const OFFER_TEMPLATE = {
+  ...TEMPLATE,
+  name: 'alerta_proposta_bossa_tais',
+  body: 'Proposta para análise no Bossa CRM.\n\nContato: {{1}}\nTelefone: {{2}}\nCanal e assunto: {{3}}\n\nDetalhes: {{4}}\n\nConfira a conversa antes de responder.',
+  examples: ['Corretor de exemplo', '+55 47 99999-9999', 'Plantão · possível proposta', 'Contato enviou condição para análise da equipe.'],
+};
+
 function authorized(request: Request) {
   const secret = process.env.CRON_SECRET;
   if (!secret) return false;
@@ -58,30 +67,31 @@ function clean(value: unknown, fallback = 'Não informado') {
   return text || fallback;
 }
 
-function renderTemplate(values: string[]) {
-  return values.reduce(
-    (body, value, index) => body.replaceAll(`{{${index + 1}}}`, value),
-    TEMPLATE.body,
-  );
+function renderTemplate(values: string[], body: string) {
+  return body.replace(/\{\{([1-4])\}\}/g, (_, n) => values[Number(n)-1] ?? '');
+
+
+
 }
 
 async function syncTemplate(
   admin: AdminClient,
   channel: WhatsAppChannelRecord,
+  definition = TEMPLATE,
 ) {
   const { data: existing } = await admin
     .from('whatsapp_templates')
     .select('*')
     .eq('organization_id', channel.organization_id)
     .eq('channel_id', channel.id)
-    .eq('name', TEMPLATE.name)
-    .eq('language', TEMPLATE.language)
+    .eq('name', definition.name)
+    .eq('language', definition.language)
     .maybeSingle();
 
   const { provider, accessToken, wabaId } = channelAccess(channel);
   const listed = await provider.listTemplates({ wabaId, accessToken });
   const remote = (listed.data ?? []).find(
-    (item) => item.name === TEMPLATE.name && item.language === TEMPLATE.language,
+    (item) => item.name === definition.name && item.language === definition.language,
   );
 
   if (remote) {
@@ -92,16 +102,16 @@ async function syncTemplate(
       channel_id: channel.id,
       waba_id: channel.waba_id,
       meta_template_id: remote.id ?? existing?.meta_template_id ?? null,
-      name: TEMPLATE.name,
-      language: TEMPLATE.language,
-      category: remote.category || TEMPLATE.category,
+      name: definition.name,
+      language: definition.language,
+      category: remote.category || definition.category,
       status: remote.status || 'PENDING',
       quality_score: typeof remote.quality_score === 'string'
         ? remote.quality_score
         : remote.quality_score?.score ?? null,
       rejected_reason: remote.rejected_reason ?? null,
       header_format: 'NONE',
-      body_text: TEMPLATE.body,
+      body_text: definition.body,
       footer_text: null,
       components: remote.components ?? existing?.components ?? [],
       buttons: [],
@@ -124,15 +134,15 @@ async function syncTemplate(
 
   const components = [{
     type: 'BODY',
-    text: TEMPLATE.body,
-    example: { body_text: [TEMPLATE.examples] },
+    text: definition.body,
+    example: { body_text: [definition.examples] },
   }];
   const created = await provider.createTemplate({
     wabaId,
     accessToken,
-    name: TEMPLATE.name,
-    language: TEMPLATE.language,
-    category: TEMPLATE.category,
+    name: definition.name,
+    language: definition.language,
+    category: definition.category,
     components,
   });
   const now = new Date().toISOString();
@@ -144,14 +154,14 @@ async function syncTemplate(
       channel_id: channel.id,
       waba_id: channel.waba_id,
       meta_template_id: created.id ?? null,
-      name: TEMPLATE.name,
-      language: TEMPLATE.language,
-      category: created.category ?? TEMPLATE.category,
+      name: definition.name,
+      language: definition.language,
+      category: created.category ?? definition.category,
       status: created.status ?? 'PENDING',
       quality_score: null,
       rejected_reason: null,
       header_format: 'NONE',
-      body_text: TEMPLATE.body,
+      body_text: definition.body,
       footer_text: null,
       components,
       buttons: [],
@@ -174,6 +184,7 @@ async function processJobs() {
     .from('broker_after_hours_alert_jobs')
     .select('*')
     .eq('status', 'queued')
+    .lte('updated_at', new Date().toISOString())
     .order('created_at', { ascending: true })
     .limit(40);
   if (jobsError) throw jobsError;
@@ -209,6 +220,8 @@ async function processJobs() {
 
   for (const rawJob of jobs) {
     const job = rawJob as AlertJob;
+    const offer = job.alert_key.startsWith('offer:');
+    let accepted = false;
     try {
       let settings = settingsCache.get(job.organization_id);
       if (settings === undefined) {
@@ -226,7 +239,9 @@ async function processJobs() {
         summary.skipped += 1;
         continue;
       }
-
+      if (offer && !/^ta[ií]s\b/i.test(settings.primary_owner_name?.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim() || '')) {
+        throw new Error('Confirmar cadastro da Taís antes de enviar propostas.');
+      }
       let channel = channelCache.get(job.organization_id);
       if (channel === undefined) {
         channel = await findChannelById(admin, job.organization_id, settings.alert_sender_channel_id);
@@ -236,10 +251,22 @@ async function processJobs() {
         throw new Error('Canal interno de alertas não está conectado.');
       }
 
-      let template = templateCache.get(job.organization_id);
+      const cacheKey = job.organization_id + (offer ? ':offer' : ':regular');
+      let template = templateCache.get(cacheKey);
       if (template === undefined) {
-        template = await syncTemplate(admin, channel);
-        templateCache.set(job.organization_id, template);
+        if (offer) {
+          try {
+            template = await syncTemplate(admin, channel, OFFER_TEMPLATE);
+          } catch (e) { console.error('[proposal template]', e); }
+          if (template?.status !== 'APPROVED' && job.reason.startsWith('Nara')) {
+            const { data } = await admin.from('whatsapp_templates').select('*')
+              .eq('organization_id', job.organization_id).eq('waba_id', channel.waba_id)
+              .eq('name','alerta_passagem_nara').eq('status','APPROVED').eq('language','pt_BR').limit(1).maybeSingle();
+            if (data) template = data;
+          }
+        }
+        if (!template || template.status !== 'APPROVED') template = await syncTemplate(admin, channel);
+        if (!offer || template?.name === OFFER_TEMPLATE.name) templateCache.set(cacheKey, template ?? null);
       }
 
       if (!template || String(template.status ?? '').toUpperCase() !== 'APPROVED') {
@@ -251,12 +278,21 @@ async function processJobs() {
       const destination = normalizeManualPhone(settings.primary_owner_alert_phone ?? '');
       if (!destination) throw new Error('Telefone da Taís não configurado para alertas.');
 
-      const values = [
-        clean(job.broker_name, 'Corretor sem nome').slice(0, 200),
+      const values = approvedTemplate.name === 'alerta_passagem_nara' ? [
+        clean(job.broker_name).slice(0,140), clean(job.broker_phone).slice(0,60) + ' · ' + job.reason,
+        clean(job.summary).slice(0,760), 'Conferir proposta com a equipe. A distribuição do atendimento continua no CRM.',
+      ] : [
+        clean(job.broker_name, 'Contato sem nome').slice(0, 140),
         clean(job.broker_phone, 'Sem telefone').slice(0, 100),
         clean(job.reason, 'Oportunidade comercial').slice(0, 200),
-        clean(job.summary, 'O Plantão identificou uma conversa que precisa de acompanhamento humano.').slice(0, 900),
+        clean(job.summary, 'Verificar conversa no CRM.').slice(0, 760),
       ];
+      // Claim only the version we read. A crashed worker releases its lease after two minutes.
+      const { data: claimed, error: claimError } = await admin.from('broker_after_hours_alert_jobs')
+        .update({ updated_at: new Date(Date.now() + 120_000).toISOString() })
+        .eq('id', job.id).eq('status', 'queued').eq('updated_at', job.updated_at).select('id').maybeSingle();
+      if (claimError) throw claimError;
+      if (!claimed) { summary.skipped++; continue; }
       const { provider, accessToken, phoneNumberId } = channelAccess(channel);
       const result = await provider.sendTemplate({
         phoneNumberId,
@@ -267,8 +303,9 @@ async function processJobs() {
         bodyParameters: values,
         headerType: 'NONE',
       });
+      accepted = true;
       const sentAt = new Date().toISOString();
-      const rendered = renderTemplate(values);
+      const rendered = renderTemplate(values, String(approvedTemplate.body_text || TEMPLATE.body));
 
       const transport = {
         organization_id: job.organization_id,
@@ -283,7 +320,7 @@ async function processJobs() {
         payload: {
           provider: result.raw,
           internal_notification: true,
-          notification_kind: 'plantao_after_hours_opportunity',
+          notification_kind: offer ? 'proposal_tais' : 'plantao_after_hours_opportunity',
           recipient: 'tais',
           source_message_id: job.source_message_id,
           alert_job_id: job.id,
@@ -314,7 +351,7 @@ async function processJobs() {
           organization_id: job.organization_id,
           lead_id: job.lead_id,
           type: 'alerta_plantao_whatsapp_tais',
-          title: 'Alerta do Plantão enviado para a Taís',
+          title: offer ? 'Aviso de proposta enviado para a Taís' : 'Alerta do Plantão enviado para a Taís',
           description: `${job.reason}: ${job.summary}`,
           metadata: {
             alert_job_id: job.id,
@@ -330,10 +367,10 @@ async function processJobs() {
       const message = error instanceof Error ? error.message : 'Falha ao enviar alerta do Plantão.';
       await admin.from('broker_after_hours_alert_jobs').update({
         attempts,
-        status: attempts >= 10 ? 'failed' : 'queued',
+        status: accepted || attempts >= 10 ? 'failed' : 'queued',
         error_message: message.slice(0, 1000),
         updated_at: new Date().toISOString(),
-      }).eq('id', job.id);
+      }).eq('id', job.id).eq('status', 'queued');
       summary.failed += 1;
       console.error('[plantao after-hours alert worker]', message);
     }
