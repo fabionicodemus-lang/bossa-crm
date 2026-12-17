@@ -48,7 +48,7 @@ import {
   type WhatsAppConversationRecord,
 } from '@/lib/whatsapp/channelService';
 import { autoRouteEarlyOperationalBroker } from '@/lib/whatsapp/contactKindAutoRouting';
-import { queueBrokerAfterHoursAlert } from '@/lib/whatsapp/brokerAfterHoursAlert';
+import { queueBrokerAfterHoursAlert, queueInboundProposal } from '@/lib/whatsapp/brokerAfterHoursAlert';
 import { handleMixedPlantaoConversation } from '@/lib/whatsapp/plantaoMixedRouting';
 import {
   clientBroadcastBrokerSignal,
@@ -598,14 +598,14 @@ export async function processConversation(args: {
     : '';
   if (resetAt) historyQuery = historyQuery.gte('created_at', resetAt);
   const { data: historyRows, error: historyError } = await historyQuery
-    .order('created_at', { ascending: !brokerConversation })
-    .order('id', { ascending: !brokerConversation })
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
     .limit(100);
   if (historyError) throw historyError;
   if (resetAt && source.created_at < resetAt) return;
 
   const mergedHistoryRows = [...(historyRows ?? [])];
-  if (brokerConversation) mergedHistoryRows.reverse();
+  mergedHistoryRows.reverse();
   if (recentBroadcast && !mergedHistoryRows.some((row) => String(row.id) === recentBroadcast.id)) {
     mergedHistoryRows.push({
       id: recentBroadcast.id,
@@ -679,11 +679,14 @@ export async function processConversation(args: {
   });
   if (!claimed) return;
 
-  if (brokerConversation && source.raw_payload?.type === 'audio') {
+  if (['audio', 'image'].includes(String(source.raw_payload?.type))) {
     const sourceIndex = mergedHistoryRows.findIndex((row) => row.id === source.id);
     if (sourceIndex >= 0) {
       const transcript = await understandInboundMedia({ admin: args.admin, organizationId: args.channel.organization_id, row: source });
-      if (transcript) history[sourceIndex].content = transcript.replace(/^Áudio transcrito:\s*/, '');
+      if (transcript) {
+        history[sourceIndex].content = transcript.replace(/^Áudio transcrito:\s*/, '');
+        await queueInboundProposal(args.admin, lead, args.channel.role, source.id, transcript);
+      }
     }
   }
 
@@ -725,7 +728,7 @@ export async function processConversation(args: {
 
   let turn;
   try {
-    turn = await generateAiTurn(lead, history, context);
+    turn = await generateAiTurn(lead, history, { ...context, liveSales: true });
   } catch (error) {
     console.error('[whatsapp ai exhausted]', error);
     await handleAiFailure({
@@ -1277,6 +1280,8 @@ async function persistInboundMessage(args: {
 
   const storedMessage = messageResult.data;
   if (!storedMessage) return null;
+  // Notify even during staffed shifts, after takeover and when AI is paused.
+  await queueInboundProposal(args.admin, lead, args.channel.role, storedMessage.id, body);
   if (lead.kind === 'cliente' && lead.metadata?.nara_entry_received_at === createdAt) {
     await tryRecordNaraFunnelEvent(args.admin, { organizationId: args.channel.organization_id,
       leadId: lead.id, event: 'lead_recebido', source: 'whatsapp_new_lead', occurredAt: createdAt,
