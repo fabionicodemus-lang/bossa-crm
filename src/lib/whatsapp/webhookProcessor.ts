@@ -1269,7 +1269,7 @@ async function persistInboundMessage(args: {
         body,
         status: 'received',
         whatsapp_message_id: inboundWamid,
-        raw_payload: args.message,
+        raw_payload: { ...args.message, bossa_offer_channel: args.channel.role },
         created_at: createdAt,
       }, { onConflict: 'whatsapp_message_id', ignoreDuplicates: true })
       .select('id')
