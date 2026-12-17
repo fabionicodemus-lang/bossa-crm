@@ -106,7 +106,7 @@ function compactSummary(turn: AiTurn, lastUserMessage: string) {
   return String(lastUserMessage || '').trim().slice(0, 900);
 }
 
-export async function queueInboundProposal(admin: SupabaseClient, lead: Lead, role: string, sourceId: string, text: string) {
+export async function queueInboundProposal(admin: SupabaseClient, lead: Pick<Lead, 'id' | 'organization_id' | 'name' | 'phone' | 'enterprise'>, role: string, sourceId: string, text: string) {
   const row = offerJob(lead, role, sourceId, text);
   if (!row) return false;
   // A retry, an enriched audio and a second AI pass share a single source ID.
