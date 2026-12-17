@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AiTurn } from '@/lib/ai-v120';
 import type { HybridDecision } from '@/lib/hybrid';
 import type { Lead } from '@/lib/types';
+import { offerJob } from '../sales-conversation';
 import { plantaoCanReplyNow } from '@/lib/whatsapp/plantaoSchedule';
 
 type QueueArgs = {
@@ -105,9 +106,29 @@ function compactSummary(turn: AiTurn, lastUserMessage: string) {
   return String(lastUserMessage || '').trim().slice(0, 900);
 }
 
+export async function queueInboundProposal(admin: SupabaseClient, lead: Lead, role: string, sourceId: string, text: string) {
+  const row = offerJob(lead, role, sourceId, text);
+  if (!row) return false;
+  // A retry, an enriched audio and a second AI pass share a single source ID.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { error } = await admin.from('broker_after_hours_alert_jobs')
+        .upsert(row, { onConflict: 'organization_id,alert_key', ignoreDuplicates: true });
+      if (!error) return true;
+      console.error('[proposal queue]', sourceId, error.message);
+    } catch (error) {
+      console.error('[proposal queue]', sourceId, error);
+    }
+  }
+  return false;
+}
+
 export async function queueBrokerAfterHoursAlert(args: QueueArgs) {
   if (args.lead.kind !== 'corretor') return { queued: false, reason: 'not_broker' };
 
+  if (await queueInboundProposal(args.admin, args.lead, 'corretor', args.sourceMessageId, args.lastUserMessage)) {
+    return { queued: true, reason: 'proposal' };
+  }
   const plantaoActive = await plantaoCanReplyNow(args.admin, args.organizationId);
   if (!plantaoActive) return { queued: false, reason: 'inside_human_hours' };
 
