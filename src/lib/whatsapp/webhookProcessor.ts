@@ -1,4 +1,5 @@
 import { generateAiTurn, ensureFirstTurnIntroduction, type AiFileOption } from '@/lib/ai-v120';
+import {brokerHint} from '@/lib/plantao-insights-server';
 import { naraReplyNeedsCommercialProtection, protectNaraCommercialReply } from '@/lib/nara-commercial-guard';
 import { naraConversationLanguage } from '@/lib/nara-language';
 import { financialNegotiationIntent } from '@/lib/nara-conversation-signals';
@@ -730,9 +731,12 @@ export async function processConversation(args: {
     context.foreign = foreign;
     context.operational = operational;
   } else if (brokerConversation) {
-    context.commercial = await loadNaraCommercialTurnContext(
-      args.admin, args.channel.organization_id, lead, history,
-    );
+    const [commercial, hint] = await Promise.all([
+      loadNaraCommercialTurnContext(args.admin, args.channel.organization_id, lead, history),
+      brokerHint(args.admin,args.channel.organization_id,lead.id,brokerRequest),
+    ]);
+    context.commercial = commercial;
+    context.brokerGuidance = hint;
     const eligibleFiles = (context.files ?? []).filter(file => matchesBrokerVideo(file, brokerRequest));
     context.files = rankAiFilesForConversation(eligibleFiles, history, lead, 60);
   }

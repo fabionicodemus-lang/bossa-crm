@@ -420,6 +420,7 @@ export default async function DashboardPage({
       subtitle={`Operação híbrida Nara + equipe · ${context!.organization.name}`}
       actions={<div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         {isAdmin && <AiHealthBadge lastSuccessAt={lastAiSuccessAt} />}
+        {context!.role !== 'viewer' && <Link href="/plantao-inteligencia" className="btn btn-secondary btn-sm">Inteligência do Plantão</Link>}
         <Link href="/importar" className="btn btn-primary btn-sm">📥 Importar XLSX</Link>
       </div>}
     />
