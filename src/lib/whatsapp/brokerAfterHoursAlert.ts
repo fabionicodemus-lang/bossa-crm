@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AiTurn } from '@/lib/ai-v120';
 import type { HybridDecision } from '@/lib/hybrid';
 import type { Lead } from '@/lib/types';
-import { offerJob } from '../sales-conversation';
+import { brokerInquiry, offerJob } from '../sales-conversation';
 import { plantaoCanReplyNow } from '@/lib/whatsapp/plantaoSchedule';
 
 type QueueArgs = {
@@ -12,6 +12,7 @@ type QueueArgs = {
   turn: AiTurn;
   decision: HybridDecision;
   lastUserMessage: string;
+  brokerRequest?: string;
   sourceMessageId: string;
 };
 
@@ -129,20 +130,31 @@ export async function queueBrokerAfterHoursAlert(args: QueueArgs) {
   if (await queueInboundProposal(args.admin, args.lead, 'corretor', args.sourceMessageId, args.lastUserMessage)) {
     return { queued: true, reason: 'proposal' };
   }
-  const plantaoActive = await plantaoCanReplyNow(args.admin, args.organizationId);
-  if (!plantaoActive) return { queued: false, reason: 'inside_human_hours' };
+  const request = args.brokerRequest || args.lastUserMessage;
+  const inquiry = brokerInquiry(request);
+  const normalized = normalize(request);
+  const review = inquiry === 'review' && /\d|cliente/.test(normalized);
+  if (inquiry && !review && (inquiry === 'supplier' || (!humanSignal(normalized) && !appointmentSignal(normalized)))) {
+    return { queued: false, reason: inquiry };
+  }
+  if (!await plantaoCanReplyNow(args.admin, args.organizationId)) {
+    return { queued: false, reason: 'inside_human_hours' };
+  }
 
-  const reason = alertReason({
-    text: args.lastUserMessage,
-    turn: args.turn,
-    decision: args.decision,
-  });
+  const reason = review ? 'Análise de condição especial solicitada pelo corretor'
+    : inquiry ? (appointmentSignal(normalized) ? 'Agendamento / visita' : 'Solicitou atendimento humano')
+    : alertReason({
+      text: args.lastUserMessage,
+      turn: args.turn,
+      decision: args.decision,
+    });
   if (!reason) return { queued: false, reason: 'not_actionable' };
 
   const brokerName = String(args.lead.name || '').trim() || 'Corretor sem nome';
   const brokerPhone = String(args.lead.phone || '').trim() || 'Sem telefone';
   const bucket = Math.floor(Date.now() / (10 * 60_000));
-  const alertKey = `${args.lead.id}:${bucket}`;
+  const alertKey = review ? 'review:' + args.sourceMessageId : `${args.lead.id}:${bucket}`;
+  const summary = review ? request.replace(/\s+/g, ' ').trim().slice(-900) : compactSummary(args.turn, args.lastUserMessage);
 
   const { data, error } = await args.admin
     .from('broker_after_hours_alert_jobs')
@@ -152,7 +164,7 @@ export async function queueBrokerAfterHoursAlert(args: QueueArgs) {
       source_message_id: args.sourceMessageId,
       alert_key: alertKey,
       reason,
-      summary: compactSummary(args.turn, args.lastUserMessage),
+      summary,
       broker_name: brokerName,
       broker_phone: brokerPhone,
       status: 'queued',
@@ -174,8 +186,8 @@ export async function queueBrokerAfterHoursAlert(args: QueueArgs) {
       organization_id: args.organizationId,
       lead_id: args.lead.id,
       type: 'alerta_plantao_fora_horario',
-      title: 'Plantão identificou oportunidade fora do horário',
-      description: `${reason}: ${compactSummary(args.turn, args.lastUserMessage)}`,
+      title: review ? 'Plantão solicitou análise comercial' : 'Plantão identificou oportunidade fora do horário',
+      description: `${reason}: ${summary}`,
       metadata: {
         alert_job_id: data.id,
         source_message_id: args.sourceMessageId,

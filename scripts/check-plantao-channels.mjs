@@ -3,6 +3,10 @@ import { handleMixedPlantaoConversation } from '../src/lib/whatsapp/plantaoMixed
 import { isCurrentBrokerPriceTable, requestedBrokerPriceTables } from '../src/lib/ai-file-ranking.ts';
 import { makeDb } from './nara-cadence/fakedb.mjs';
 import { sent } from './nara-cadence/stubs/cs.mjs';
+import { queueBrokerAfterHoursAlert } from '../src/lib/whatsapp/brokerAfterHoursAlert.ts';
+import { brokerBurstStart, understandInboundMedia } from '../src/lib/whatsapp/aiMediaUnderstanding.ts';
+import { matchesBrokerVideo } from '../src/lib/ai-file-ranking.ts';
+import { salesGuidance } from '../src/lib/sales-conversation.ts';
 
 globalThis.NOW = Date.now();
 
@@ -49,6 +53,11 @@ for (const mode of ['mixed_plantao', 'direct_role']) {
   assert.equal(sent.length, 1);
   // O adaptador de teste usa chaves literais para filtros JSON do PostgREST.
   triage.tables.whatsapp_messages[0]['payload->>routing_reason'] = 'broker_question_first';
+  triage.tables.leads[0].metadata = {};
+  triage.tables.messages[0].raw_payload = { type: 'sticker' };
+  await triage.run();
+  assert.equal(sent.length, 1);
+  triage.tables.messages[0].raw_payload = { type: 'text' };
   await triage.run();
   assert.equal(sent.length, 1);
   assert.equal(triage.tables.lead_tasks.length, 1);
@@ -67,6 +76,46 @@ for (const mode of ['mixed_plantao', 'direct_role']) {
   assert.equal(takeover.tables.leads[0].kind, 'geral');
   assert.equal(sent.length, 0);
 }
+
+const video = {category:'video', title:'Flow', original_name:'tour.mp4'};
+const request = 'Manda o vídeo do Flow 1802 com entrada de 400 mil';
+assert.equal(matchesBrokerVideo(video, request), false);
+assert.equal(matchesBrokerVideo({...video,title:'Flow 1702'}, request), false);
+assert.equal(matchesBrokerVideo({...video,title:'Alma 1802'}, request), false);
+assert.equal(matchesBrokerVideo({...video,title:'Flow 1802'}, request), true);
+assert.equal(matchesBrokerVideo(video, 'Manda o vídeo do Flow'), true);
+assert.match(salesGuidance('corretor'), /alternativa vigente/);
+assert.match(salesGuidance('corretor'), /frase curta pronta/);
+assert.doesNotMatch(salesGuidance('cliente'), /frase curta pronta/);
+
+const rows = ['in','out','in','in','in'].map((direction,i) => ({
+  direction, created_at: new Date(NOW + i * 1000).toISOString()
+}));
+assert.equal(brokerBurstStart(rows,4),2);
+rows[4].created_at = new Date(NOW + 360000).toISOString();
+assert.equal(brokerBurstStart(rows,4),4);
+const cached = raw_payload => understandInboundMedia({row:{raw_payload}});
+const first = await cached({type:'audio',bossa_transcription:'Flow 1802, condição especial'});
+const second = await cached({type:'audio',bossa_ai_understanding:'400 mil de entrada'});
+assert.equal(await cached({type:'image',bossa_ai_understanding:'Planta'}),'Planta');
+const jobs = {ai_agent_configs:[{organization_id:'org',agent:'plantao',active:true}]};
+const alert = (lastUserMessage,brokerRequest=lastUserMessage,sourceMessageId='a') => queueBrokerAfterHoursAlert({
+  admin:makeDb(jobs),organizationId:'org',lead:{kind:'corretor',id:'l',organization_id:'org'},
+  turn:{},decision:{handoffRequired:true},sourceMessageId,lastUserMessage,brokerRequest
+});
+await alert(second,first + '\n' + second);
+await alert(second,first + '\n' + second);
+assert.equal(jobs.broker_after_hours_alert_jobs.length,1);
+assert.equal(jobs.broker_after_hours_alert_jobs[0].alert_key,'review:a');
+assert.match(jobs.broker_after_hours_alert_jobs[0].summary,/Flow 1802.*400 mil/);
+for (const question of ['Simula uma proposta no Soul com 200 mil de entrada e 100x',
+  'Recebi a contraproposta da Bossa de 750 mil', 'Proposta comercial de limpeza']) {
+  assert.equal((await alert(question)).queued,false);
+}
+await alert('Meu cliente oferece 750 mil à vista',undefined,'b');
+assert.equal(jobs.broker_after_hours_alert_jobs[1].alert_key,'offer:b');
+await alert('Vi a simulação. Segue a proposta do cliente de R$ 720 mil',undefined,'c');
+assert.equal(jobs.broker_after_hours_alert_jobs[2].alert_key,'offer:c');
 
 const november = { category: 'tabela', version_label: 'Novembro', valid_from: '2026-11-01T03:00:00Z', valid_until: '2026-12-01T02:59:59Z' };
 const testDate = Date.parse('2026-11-23T22:00:00Z');

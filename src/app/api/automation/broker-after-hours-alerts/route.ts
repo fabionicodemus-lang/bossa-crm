@@ -239,8 +239,8 @@ async function processJobs() {
         summary.skipped += 1;
         continue;
       }
-      if (offer && !/^ta[ií]s\b/i.test(settings.primary_owner_name?.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim() || '')) {
-        throw new Error('Confirmar cadastro da Taís antes de enviar propostas.');
+      if ((offer || job.alert_key.startsWith('review:')) && !/^ta[ií]s\b/i.test(settings.primary_owner_name?.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim() || '')) {
+        throw new Error('Confirmar cadastro da Taís antes de enviar propostas ou pedidos de análise.');
       }
       let channel = channelCache.get(job.organization_id);
       if (channel === undefined) {

@@ -20,6 +20,18 @@ function tokens(value: string) {
   return new Set(normalize(value).split(' ').filter((item) => item.length >= 3));
 }
 
+/** A generic video is not a substitute for footage of a requested apartment. */
+export function matchesBrokerVideo(file: AiFileOption, request: string) {
+  if (file.category !== 'video' && !file.mime_type?.startsWith('video/')) return true;
+  const text = normalize(request);
+  if (!/\bvideos?\b/.test(text)) return true;
+  const label = normalize([file.title, file.original_name].join(' '));
+  const projects = text.match(/\b(flow|alma|soul)\b/g) ?? [];
+  if (projects.length && !projects.some(name => label.split(' ').includes(name))) return false;
+  const unit = [...text.matchAll(/\b(?:unidade|apto|apartamento|do|da|flow|alma|soul|video)\s+(\d{3,4})\b(?!\s*(?:mil|reais|parcelas|x)\b)/g)].at(-1)?.[1];
+  return !unit || label.split(' ').includes(unit);
+}
+
 function isCurrentlyValid(file: RankedAiFile, now = Date.now()) {
   const from = file.valid_from ? new Date(file.valid_from).getTime() : null;
   const until = file.valid_until ? new Date(file.valid_until).getTime() : null;
