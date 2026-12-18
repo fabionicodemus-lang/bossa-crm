@@ -1294,6 +1294,12 @@ async function persistInboundMessage(args: {
   if (!storedMessage) return null;
   // Notify even during staffed shifts, after takeover and when AI is paused.
   await queueInboundProposal(args.admin, lead, args.channel.role, storedMessage.id, body);
+  if (args.channel.role === 'corretor' && lead.kind === 'corretor') {
+    const {error} = await args.admin.from('lead_tasks').update({status:'completed',completed_at:new Date().toISOString()})
+      .eq('organization_id',args.channel.organization_id).eq('lead_id',lead.id).eq('type','followup')
+      .like('dedupe_key','simulation-return:%').in('status',['pending','overdue']).lt('created_at',createdAt);
+    if(error) console.error('[plantao simulation reply]',error.message);
+  }
   if (lead.kind === 'cliente' && lead.metadata?.nara_entry_received_at === createdAt) {
     await tryRecordNaraFunnelEvent(args.admin, { organizationId: args.channel.organization_id,
       leadId: lead.id, event: 'lead_recebido', source: 'whatsapp_new_lead', occurredAt: createdAt,

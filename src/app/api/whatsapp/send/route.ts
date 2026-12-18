@@ -22,6 +22,7 @@ import {
 } from '@/lib/whatsapp/window';
 import { normalizeWaId } from '@/lib/whatsapp/utils';
 import { findCanonicalLeadByPhone } from '@/lib/contact-identity';
+import { change, content, finishQuote } from '@/lib/broker-simulation-server';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -104,12 +105,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Você não possui permissão para enviar mensagens.' }, { status: 403 });
     }
 
-    const body = await request.json().catch(() => ({})) as { leadId?: unknown; body?: unknown; conversationId?: unknown; fileId?: unknown };
+    const body = await request.json().catch(() => ({})) as { leadId?: unknown; body?: unknown; conversationId?: unknown; fileId?: unknown; quoteId?: unknown };
     const leadId = String(body.leadId ?? '');
     const requestedConversationId = String(body.conversationId ?? '').trim();
-    const text = String(body.body ?? '').trim().slice(0, 4096);
+    let text = String(body.body ?? '').trim().slice(0, 4096);
+    const quoteId = String(body.quoteId ?? '').trim();
     const fileId = String(body.fileId ?? '').trim();
-    if (!leadId || (!text && !fileId) || (fileId && text.length > 1024)) return NextResponse.json({ error: 'Confira o arquivo e a legenda (até 1.024 caracteres).' }, { status: 400 });
+    if (!leadId || (!text && !fileId && !quoteId) || (quoteId && (text || fileId)) || (fileId && text.length > 1024)) return NextResponse.json({ error: 'Confira o arquivo e a legenda (até 1.024 caracteres).' }, { status: 400 });
     const item = fileId ? (await catalog(membership.organization_id,fileId))[0] : undefined;
     if (fileId && !item) return NextResponse.json({error:'Arquivo indisponível.'},{status:409});
 
@@ -129,7 +131,7 @@ export async function POST(request: Request) {
     if (!lead.phone) return NextResponse.json({ error: 'O contato não possui telefone válido.' }, { status: 400 });
 
     const canonicalizedFromLeadId = requestedLead.id !== lead.id ? requestedLead.id : null;
-    if (item && (lead.opt_out || requestedLead.opt_out || canonicalizedFromLeadId)) {
+    if ((item || quoteId) && (lead.opt_out || requestedLead.opt_out || canonicalizedFromLeadId || (quoteId && lead.kind !== 'corretor'))) {
       return NextResponse.json({error:'Confira o contato principal e a autorização para envio.'},{status:409});
     }
     const isBroker = lead.kind === 'corretor';
@@ -148,7 +150,7 @@ export async function POST(request: Request) {
     if (lead.owner_mode === 'ai' && lead.ai_enabled && !sharedPlantaoContact) {
       return NextResponse.json({ error: 'Aceite a passagem ou assuma a conversa antes de enviar uma mensagem humana.' }, { status: 409 });
     }
-    if (sharedPlantaoContact) {
+    if (sharedPlantaoContact && !quoteId) {
       const { error: takeoverError } = await admin.from('leads').update({
         owner_id: lead.owner_id || user.id,
         owner_mode: 'human',
@@ -252,6 +254,9 @@ export async function POST(request: Request) {
     }
 
     const { provider, accessToken, phoneNumberId } = channelAccess(channel);
+    if (quoteId && channel.role !== 'corretor') return NextResponse.json({error:'Use o canal do Plantão.'},{status:409});
+    const quote = quoteId ? await change(admin,membership.organization_id,lead.id,quoteId,'send',user.id,false) : null;
+    if (quote) text = content(quote);
     let link = '';
     if (item) {
       const signed = await admin.storage.from(item.file.storage_bucket).createSignedUrl(item.file.storage_path, 1800);
@@ -280,7 +285,7 @@ export async function POST(request: Request) {
       sender_kind: 'humano',
       type: item?.type ?? 'text',
       body: displayBody,
-      payload: { provider: result.raw, sender_user_id: user.id, development_file_id: item?.file.id },
+      payload: { provider: result.raw, sender_user_id: user.id, development_file_id: item?.file.id, simulation_id:quote?.id },
       status: 'sent',
       category: 'service',
       sent_at: now,
@@ -316,11 +321,13 @@ export async function POST(request: Request) {
         ? (lead.stage === 'encerrado' ? 'encerrado' : 'humano_ativo')
         : (['agendado', 'pos_reuniao', 'proposta_negociacao'].includes(lead.stage) ? lead.stage : 'humano_ativo');
 
+    if (quote) await finishQuote(admin,quote,user.id,now);
     await admin.from('leads').update({
       owner_id: lead.owner_id || user.id,
       owner_mode: 'human',
       ai_enabled: false,
       automation_paused: sharedPlantaoContact,
+      ...(quote ? {plantao_human_pause_until:new Date(Date.now()+PLANTAO_HUMAN_PAUSE_MS).toISOString()} : {}),
       stage: nextStage,
       ...(sharedPlantaoContact ? { metadata: takeoverMetadata } : {}),
       last_outbound_at: now,
