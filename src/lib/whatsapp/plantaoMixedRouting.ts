@@ -323,17 +323,16 @@ async function handleGeneral(args: {
     return { handled: true };
   }
 
-  if (awaiting && isRecent(metadata.plantao_broker_question_sent_at, 24)) {
-    // Versões anteriores marcavam a pergunta antes do envio, inclusive quando a Meta o recusava.
-    if (await recentRoutingReply(args.admin, args.conversation.id, ['broker_question_first', 'broker_question_repeat'])) {
-      await ensureHumanTask({
-        admin: args.admin, lead: args.lead,
-        title: 'Conferir pedido recebido no Plantão',
-        description: 'O contato escreveu de novo sem confirmar o perfil. Consulte a conversa para responder ao pedido.',
-        dedupeKey: 'plantao:geral:triagem',
-      });
-      return { handled: true };
-    }
+  // Outra mensagem pode ter chegado antes da atualização dos metadados de triagem.
+  if (['sticker', 'reaction'].includes(String(sourceMessage?.raw_payload?.type))) return { handled: true };
+  if (await recentRoutingReply(args.admin, args.conversation.id, ['broker_question_first', 'broker_question_repeat'])) {
+    await ensureHumanTask({
+      admin: args.admin, lead: args.lead,
+      title: 'Conferir pedido recebido no Plantão',
+      description: 'O contato escreveu de novo sem confirmar o perfil. Consulte a conversa para responder ao pedido.',
+      dedupeKey: 'plantao:geral:triagem',
+    });
+    return { handled: true };
   }
   const turn = { admin: args.admin, leadId: args.lead.id, conversationId: args.conversation.id, sourceId: args.sourceMessageId };
   if (!await whatsappClaimAiTurn(turn)) return { handled: true };

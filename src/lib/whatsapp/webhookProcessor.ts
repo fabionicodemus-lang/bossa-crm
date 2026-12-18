@@ -5,7 +5,7 @@ import { financialNegotiationIntent } from '@/lib/nara-conversation-signals';
 import { applyNaraFinancialHandoff } from '@/lib/nara-sales-handoff';
 import { isAssistedSaleSignal, isBrokerRoutingSignal, isPostSaleRoutingSignal, isSupplierRoutingSignal } from '@/lib/nara-contact-routing';
 import { loadAiContext } from '@/lib/ai-context';
-import { isCurrentBrokerPriceTable, rankAiFilesForConversation } from '@/lib/ai-file-ranking';
+import { isCurrentBrokerPriceTable, matchesBrokerVideo, rankAiFilesForConversation } from '@/lib/ai-file-ranking';
 import { recordAiUsage } from '@/lib/ai-usage';
 import { loadNaraDynamicTurnContext, loadNaraRuntimeVariables } from '@/lib/nara-dynamic-context';
 import { naraInbound24hEnabled } from '@/lib/nara-runtime-variables';
@@ -19,7 +19,7 @@ import { markNaraOfferAuditFailed, markNaraOfferAuditSent, prepareNaraOfferAudit
 import { aiCanReply } from '@/lib/hybrid';
 import { optOutSignal } from '@/lib/hybrid';
 import { whatsappCanStillReply, whatsappClaimAiTurn, whatsappMarkAiTurnSent } from '@/lib/whatsapp/aiTurnSafety';
-import { understandInboundMedia } from '@/lib/whatsapp/aiMediaUnderstanding';
+import { brokerBurstStart, storedMediaText, understandInboundMedia } from '@/lib/whatsapp/aiMediaUnderstanding';
 import { maybeScheduleAgendaFromAi, type AgendaAiResult } from '@/lib/agenda-ai';
 import { agendaActionFromText, appendAgendaMessageToReply, confirmedAgendaReply, hasNonAgendaQuestion, shouldHandleAgendaTurn } from '@/lib/nara-agenda-intent';
 import { mergeMetaAdAttribution } from '@/lib/meta-ad-attribution';
@@ -492,6 +492,8 @@ export async function processConversation(args: {
   const { data: source, error: sourceError } = await args.admin
     .from('messages')
     .select('id,created_at,body,whatsapp_channel_id,raw_payload')
+    .eq('organization_id', args.channel.organization_id)
+    .eq('lead_id', lead.id)
     .eq('id', args.sourceMessageId)
     .maybeSingle();
   if (sourceError || !source) {
@@ -586,7 +588,8 @@ export async function processConversation(args: {
   }
 
   let historyQuery = args.admin.from('messages')
-    .select('id,direction,sender_kind,body,created_at')
+    .select('id,direction,sender_kind,body,created_at,whatsapp_channel_id,raw_payload')
+    .eq('organization_id', args.channel.organization_id)
     .eq('lead_id', lead.id)
     .neq('direction', 'system');
   const brokerConversation = args.channel.role === 'corretor' && lead.kind === 'corretor';
@@ -612,13 +615,15 @@ export async function processConversation(args: {
       direction: 'out',
       sender_kind: 'humano',
       body: recentBroadcast.body,
+      whatsapp_channel_id: null,
+      raw_payload: null,
       created_at: recentBroadcast.createdAt,
     });
     mergedHistoryRows.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
   }
   const history = mergedHistoryRows.map((row) => ({
     role: row.direction === 'in' ? 'user' as const : 'assistant' as const,
-    content: row.body,
+    content: (brokerConversation && row.direction === 'in' && storedMediaText(row.raw_payload)) || row.body,
   }));
   if (!history.length) {
     await handleAiFailure({
@@ -679,16 +684,21 @@ export async function processConversation(args: {
   });
   if (!claimed) return;
 
-  if (['audio', 'image'].includes(String(source.raw_payload?.type))) {
-    const sourceIndex = mergedHistoryRows.findIndex((row) => row.id === source.id);
-    if (sourceIndex >= 0) {
-      const transcript = await understandInboundMedia({ admin: args.admin, organizationId: args.channel.organization_id, row: source });
-      if (transcript) {
-        history[sourceIndex].content = transcript.replace(/^Áudio transcrito:\s*/, '');
-        await queueInboundProposal(args.admin, lead, args.channel.role, source.id, transcript);
-      }
+  const sourceIndex = mergedHistoryRows.findIndex((row) => row.id === source.id);
+  const start = brokerConversation ? brokerBurstStart(mergedHistoryRows, sourceIndex) : sourceIndex;
+  let uncached = 0;
+  for (let i = sourceIndex; i >= 0 && i >= start; i--) {
+    const row = mergedHistoryRows[i];
+    if (row.direction !== 'in' || !['audio', 'image'].includes(String(row.raw_payload?.type))) continue;
+    if (!storedMediaText(row.raw_payload) && ++uncached > 3) continue;
+    const transcript = await understandInboundMedia({ admin: args.admin, organizationId: args.channel.organization_id, row });
+    if (transcript) {
+      history[i].content = transcript.replace(/^Áudio transcrito:\s*/, '');
+      await queueInboundProposal(args.admin, lead, args.channel.role, row.id, transcript);
     }
   }
+  const brokerRequest = brokerConversation && start >= 0
+    ? history.slice(start, sourceIndex + 1).map(item => item.content).join('\n') : '';
 
   if (lead.kind === 'cliente') {
     const [commercial, dynamic] = await Promise.all([
@@ -723,7 +733,8 @@ export async function processConversation(args: {
     context.commercial = await loadNaraCommercialTurnContext(
       args.admin, args.channel.organization_id, lead, history,
     );
-    context.files = rankAiFilesForConversation(context.files, history, lead, 60);
+    const eligibleFiles = (context.files ?? []).filter(file => matchesBrokerVideo(file, brokerRequest));
+    context.files = rankAiFilesForConversation(eligibleFiles, history, lead, 60);
   }
 
   let turn;
@@ -827,6 +838,7 @@ export async function processConversation(args: {
   if (lead.kind === 'corretor') {
     try {
       await queueBrokerAfterHoursAlert({
+        brokerRequest,
         admin: args.admin,
         organizationId: args.channel.organization_id,
         lead,

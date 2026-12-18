@@ -91,13 +91,26 @@ async function describeImage(admin: SupabaseClient, organizationId: string, byte
   throw new Error('A OpenAI não devolveu uma descrição utilizável da imagem.');
 }
 
+export function storedMediaText(raw: MessageRow['raw_payload']) {
+  return cachedUnderstanding(raw) || cachedTranscript(raw);
+}
+
+export function brokerBurstStart(rows: { direction: string; created_at: string }[], end: number) {
+  if (end < 0) return -1;
+  let first = end;
+  const cutoff = Date.parse(rows[end].created_at) - 5 * 60_000;
+  while (first > 0 && end - first < 7 && rows[first - 1].direction === 'in'
+    && Date.parse(rows[first - 1].created_at) >= cutoff) first--;
+  return first;
+}
+
 export async function understandInboundMedia(args: {
   admin: SupabaseClient;
   organizationId: string;
   row: MessageRow;
 }): Promise<string | null> {
   const raw = args.row.raw_payload;
-  const cached = cachedUnderstanding(raw);
+  const cached = storedMediaText(raw);
   if (cached) return cached;
   const ref = mediaRef(raw);
   if (!ref || !args.row.whatsapp_channel_id) return null;
@@ -113,16 +126,10 @@ export async function understandInboundMedia(args: {
     let model: string;
 
     if (ref.type === 'audio') {
-      const existing = cachedTranscript(raw);
-      if (existing) {
-        understanding = `Áudio transcrito: ${existing}`;
-        model = String(raw?.bossa_transcription_model || 'cached');
-      } else {
-        if (bytes.byteLength > 25 * 1024 * 1024) throw new Error('Áudio grande demais para transcrição automática.');
-        const result = await transcribeAudio({ bytes, mimeType: mime, language: 'pt', budget: { admin: args.admin, organizationId: args.organizationId } });
-        understanding = `Áudio transcrito: ${result.text}`;
-        model = result.model;
-      }
+      if (bytes.byteLength > 25 * 1024 * 1024) throw new Error('Áudio grande demais para transcrição automática.');
+      const result = await transcribeAudio({ bytes, mimeType: mime, language: 'pt', budget: { admin: args.admin, organizationId: args.organizationId } });
+      understanding = `Áudio transcrito: ${result.text}`;
+      model = result.model;
     } else {
       if (bytes.byteLength > 12 * 1024 * 1024) throw new Error('Imagem grande demais para interpretação automática.');
       const result = await describeImage(args.admin,args.organizationId,bytes, mime);
@@ -144,7 +151,8 @@ export async function understandInboundMedia(args: {
       bossa_ai_understanding_model: model,
       bossa_ai_understood_at: now,
     };
-    const { error } = await args.admin.from('messages').update({ raw_payload: enriched }).eq('id', args.row.id);
+    const { error } = await args.admin.from('messages').update({ raw_payload: enriched })
+      .eq('organization_id', args.organizationId).eq('id', args.row.id);
     if (error) console.error('[ai media cache]', args.row.id, error.message);
     return understanding;
   } catch (error) {

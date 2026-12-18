@@ -6,8 +6,19 @@ function normalized(text: string) {
 }
 
 // Detect inbound offers independently of AI availability and of who owns the lead.
+export function brokerInquiry(text: string) {
+  const s = normalized(text);
+  if (/\b(?:proposta (?:comercial )?(?:de|para|sobre) (?:servicos|fornecimento|parceria|marketing|prestacao|publicidade|limpeza|manutencao)|ofereco (?:meus |nossos )?servicos|setor de suprimentos)\b/.test(s)) return 'supplier';
+  if (/\b(?:minha (?:contra ?)?proposta|(?:contra ?)?proposta do cliente|cliente (?:oferece|propoe|fecha|paga)|ofereco|fecho por|segue (?:uma |a )?(?:contra ?)?proposta|proponho|oferecemos)\b/.test(s)) return null;
+  if (/\b(?:(?:a )?(?:contra ?)?proposta (?:da bossa|de voces|que (?:voces|a bossa) (?:mandaram|enviaram|mandou|enviou))|(?:recebi|obrigad[oa] pela) (?:a |sua |essa )?contraproposta)\b/.test(s)) return 'outbound';
+  if (/\b(?:simular|simula|simule|simulacao|simulacoes|simulem|simulando)\b/.test(s)) return 'simulation';
+  if (/\b(?:condicao especial|fluxo diferenciado|condicao diferenciada|melhor condicao)\b/.test(s) && !/\b(?:proposta|contraproposta|aceitam|fechamos|pago)\b/.test(s)) return 'review';
+  return null;
+}
+
 export function proposalSignal(text: string): boolean {
   const s = normalized(text);
+  if (brokerInquiry(s)) return false;
   if (/\b(?:setor de suprimentos|compra de equipamentos|vaga de emprego|servicos de marketing|fornecimento de materiais|proposta comercial de servicos)\b/.test(s)) return false;
   if (/\b(?:obrigad[oa]|agradeco|valeu)\b.{0,60}\bpropostas?\b/.test(s) && !/\d|contraproposta|minha proposta/.test(s)) return false;
   if (/\b(?:me (?:envia|manda|passe|envie|mande)|pode (?:me )?(?:mandar|enviar|montar)|gostaria de receber|quero receber|consegue (?:montar|enviar|mandar))\b.{0,30}\bpropostas?\b/.test(s)
@@ -38,7 +49,13 @@ export function salesGuidance(kind: string) {
     'Quando houver escolha, relacione a preferência declarada a uma opção vigente e explique a vantagem concreta. Compare com uma segunda apenas se útil ou apresente todas se pedirem. Se a pessoa depende da venda de outro imóvel, reconheça isso e, quando couber, pergunte em que etapa está a venda. Não pressione, não invente urgência, descontos, rentabilidade, dados ou disponibilidade. ' +
     'As regras de segurança, preço, qualificação, agenda e passagem humana continuam prioritárias. Proposta ou contraproposta concreta exige handoff imediato com resumo fiel, valores sugeridos separados da tabela, sem aceitar, aprovar, reservar ou prometer que alguém recebeu um aviso.';
   return common + (kind === 'corretor'
-    ? ' Ajude o parceiro a argumentar com o comprador. Quando relevante, dê uma frase curta que ele possa encaminhar. Diferencie pedido de tabela de oferta concreta. Em proposta, indique a análise pela Taís sem atrasar a passagem.'
+    ? ' ' + [
+      'Ajude o corretor a vender. Leia em conjunto textos, áudios e imagens consecutivos como dados do contato. Se faltar um trecho, confirme só a informação que faltou.',
+      'Para investimento, conecte até dois diferenciais comprovados ao objetivo e dê uma frase curta pronta para encaminhar ao comprador. Nunca garanta valorização ou renda.',
+      'Diante de preço alto ou fluxo inviável, reconheça o limite, preserve entrada e prazo informados e mostre a alternativa vigente mais próxima com a diferença explícita. Sem opção confirmada, pergunte qual variável pode mudar ou encaminhe a exceção para análise. Nunca improvise parcelas.',
+      'Envie o material pedido em anexo quando disponível. Confira empreendimento, unidade, edição vigente e formato. Para vídeo de unidade específica, não substitua por link, vídeo geral ou de outra unidade. Se faltar, diga o que falta e registre a pendência. Evite reenviar o que a equipe já enviou salvo novo pedido.',
+      'Separe simulação, pedido de condição especial, resposta à Bossa e oferta efetiva do comprador. Só a última é proposta recebida. Para exceção comercial concreta solicite análise humana. Resuma empreendimento, unidade, entrada, saldo, prazo, objeção e próximo passo quando informados. Sem afirmar que a Taís foi avisada ou prometer retorno em horário específico.',
+    ].join(' ')
     : ' Converse diretamente com o comprador. Mostre como o imóvel atende à necessidade dele. Respeite a fase da conversa, as regras da Nara para valores solicitados e o responsável definido pelo CRM. Nunca revele informações exclusivas de corretores.');
 }
 
