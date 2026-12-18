@@ -93,7 +93,7 @@ async function exerciseWebhook(text, expectedSuppression) {
     leads: [structuredClone(lead), { ...structuredClone(lead), id: 'lead-duplicate' },
       { ...structuredClone(lead), id: 'foreign', organization_id: 'org-b' },
       { ...structuredClone(lead), id: 'other-number', phone: '5547999990002' }],
-    messages: [{ id: 'source-a', lead_id: lead.id, direction: 'in', sender_kind: 'contato', body: text,
+    messages: [{ id: 'source-a', organization_id: lead.organization_id, lead_id: lead.id, direction: 'in', sender_kind: 'contato', body: text,
       created_at: '2026-11-06T15:00:00.000Z' }],
     nara_followup_sequences: [{ id: 'seq-a', lead_id: lead.id, status: 'active' }],
     nara_deferred_replies: [{ id: 'deferred-a', lead_id: lead.id, status: 'pending' }],
