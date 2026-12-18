@@ -103,7 +103,7 @@ export async function loadToday(context: UserContext): Promise<TodayData> {
   };
 }
 
-export async function loadDirectory(context: UserContext) {
+export async function loadDirectory(context: UserContext, includeCounts = true) {
   const db = await createClient();
   const org = context.organization.id;
   const [leads, members, brokerCounts] = await Promise.all([
@@ -123,7 +123,7 @@ export async function loadDirectory(context: UserContext) {
       .select("user_id,role,profiles(full_name,email)")
       .eq("organization_id", org)
       .order("created_at"),
-    collect<import('./broker-performance').BrokerCounts>((from,to) => db.from('broker_performance_counts').select('*').eq('organization_id',org).order('lead_id').range(from,to)),
+    includeCounts ? collect<import('./broker-performance').BrokerCounts>((from,to) => db.from('broker_performance_counts').select('*').eq('organization_id',org).order('lead_id').range(from,to)) : [],
   ]);
   if (members.error) throw new Error(members.error.message);
   const team: TeamMember[] = (members.data ?? []).map((row) => {

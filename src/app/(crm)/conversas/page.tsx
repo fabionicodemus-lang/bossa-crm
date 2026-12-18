@@ -3,7 +3,7 @@ import { LeadDirectory } from "@/components/LeadDirectory";
 import { getCurrentContext } from "@/lib/auth";
 import { loadDirectory } from "@/lib/hoje-data";
 export default async function ConversationsPage() {
-  const data = await loadDirectory((await getCurrentContext())!);
+  const data = await loadDirectory((await getCurrentContext())!, false);
   return (
     <>
       <PageTopbar
