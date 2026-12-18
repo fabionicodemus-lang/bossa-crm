@@ -11,6 +11,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { BrokerSimulation } from "./BrokerSimulation";
 import {
   Phone,
   MessageCircle,
@@ -1231,6 +1232,8 @@ export function LeadDetail({
         <section className="card">
           {tab === "negociacao" && (
             <div className="card-body negotiation-tab">
+              {canEdit && lead.kind === "corretor" && <BrokerSimulation key={lead.id} leadId={lead.id}
+                canSend={Boolean(windowOpen && whatsappConnected && !lead.opt_out)} />}
               <div className="negotiation-heading">
                 <div>
                   <h3>Negociações</h3>
