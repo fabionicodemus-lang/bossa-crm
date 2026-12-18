@@ -40,7 +40,8 @@ export function guidance(request:string,facts:Fact[],marks:Mark[],deals:Deal[]=[
   const matched=candidates.filter(c=>validName(c.name)&&s.includes(' '+c.name+' '));
   const keys=new Set(matched.map(m=>m.key));
   let selected=current;
-  if(!other && keys.size===1 && current==='A confirmar' && !/\b(invest\w*|familia\w*|morar|filhos|aluguel)\b/.test(s)){
+  const sameCaseNames=new Set(candidates.filter(c=>keys.has(c.key)&&validName(c.name)).map(c=>c.name));
+  if(!other && keys.size===1 && sameCaseNames.size===1 && current==='A confirmar' && !/\b(invest\w*|familia\w*|morar|filhos|aluguel)\b/.test(s)){
     const explicit=marks.find(m=>m.metadata?.key===matched[0].key&&m.metadata.field==='profile');
     const hints=new Set(matched.map(c=>c.hint).filter(p=>p!=='A confirmar'));
     const hint=explicit?.metadata.value??(hints.size===1?[...hints][0]:'');
@@ -79,13 +80,13 @@ export function buildReport(input:Input,from:string,to:string){
     const sale=events.find(f=>f.event_type==='sale');
     const won=!!sale||wf==='convertida'||d?.outcome==='won';
     const lost=!won&&(wf==='recusada'||wf==='expirada'||d?.outcome==='lost');
-    const outcomeDate=day(d?.closed)||sale?.occurred_on||'';
+    const outcomeDate=day(d?.closed||'')||sale?.occurred_on||'';
     const proposalDate=day(d?.created_at||'')||events.find(f=>f.event_type==='proposal')?.occurred_on||'';
     const proposed=!!(d&&wf!=='rascunho')||events.some(e=>e.event_type==='proposal');
     const received=d?.direction==='received_by_bossa';
     const visit=events.some(e=>e.event_type==='visit_with_client');
     const last=[events[0]?.occurred_on,proposalDate,outcomeDate].filter(Boolean).sort().at(-1)||'';
-    const stale=last<day(new Date(Date.parse(to+'T12:00:00Z')-7*86400000).toISOString());
+    const stale=last<=day(new Date(Date.parse(to+'T12:00:00Z')-7*86400000).toISOString());
     const blocked=partner.opt_out||['encerrado','fechado_ganho'].includes(partner.stage);
     const priority=won?'Venda':lost?'Perdida':blocked?'Sem contato':stale?'Revisar':received||visit||wf==='negociacao'?'Alta':proposed||events.some(e=>e.event_type==='interested_client')?'Média':'Baixa';
     const reason=d?.reason?.trim()||'Sem motivo registrado';
