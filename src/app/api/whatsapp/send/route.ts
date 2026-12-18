@@ -26,6 +26,51 @@ import { findCanonicalLeadByPhone } from '@/lib/contact-identity';
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
+type Material = { id: string; title: string; original_name: string; storage_path: string;
+  storage_bucket: string; mime_type: string; size_bytes: number; development_id: string };
+
+function mediaKind(f: Material, org: string): 'video' | 'document' | 'image' | null {
+  if (f.storage_bucket !== 'development-files' || !f.storage_path.startsWith(org + '/') ||
+    f.storage_path.includes('..') || !(f.size_bytes > 0)) return null;
+  if (f.mime_type === 'video/mp4' && f.size_bytes <= 16_000_000) return 'video';
+  if (['image/jpeg','image/png'].includes(f.mime_type) && f.size_bytes <= 5_000_000) return 'image';
+  if (['application/pdf','application/msword','application/vnd.ms-excel','application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation'].includes(f.mime_type)
+    && f.size_bytes <= 100_000_000) return 'document';
+  return null;
+}
+
+async function catalog(org: string, id?: string) {
+  const db = createAdminClient();
+  let q = db.from('development_files')
+    .select('id,title,original_name,storage_path,storage_bucket,mime_type,size_bytes,development_id')
+    .eq('organization_id', org).eq('active', true);
+  if (id) q = q.eq('id', id);
+  const [files, projects] = await Promise.all([q.order('title'), db.from('developments')
+    .select('id,name').eq('organization_id', org).eq('active', true)]);
+  if (files.error || projects.error) throw new Error('Falha ao carregar os arquivos.');
+  const names = new Map<string,string>((projects.data ?? []).map(d => [d.id,d.name] as const));
+  return ((files.data ?? []) as Material[]).flatMap(file => {
+    const type = mediaKind(file, org);
+    const project = names.get(file.development_id);
+    return type && project ? [{file,type,project}] : [];
+  });
+}
+
+export async function GET() {
+  const db = await createClient();
+  const { data: { user } } = await db.auth.getUser();
+  if (!user) return NextResponse.json({}, {status:401});
+  const {data:m} = await db.from('memberships').select('organization_id,role').eq('user_id',user.id).limit(1).maybeSingle();
+  if (!m || m.role === 'viewer') return NextResponse.json({}, {status:403});
+  const files = (await catalog(m.organization_id)).map(({file,project,type}) => ({
+    id:file.id, label: [project, file.title || file.original_name, type === 'video' ? 'Vídeo' : type === 'image' ? 'Imagem' : 'Documento'].join(' · ')
+  }));
+  return NextResponse.json({files}, {headers:{'Cache-Control':'private, no-store'}});
+}
+
 async function analyzeAfterHumanMessage(organizationId: string, leadId: string) {
   const admin = createAdminClient();
   const { data: leadData } = await admin.from('leads').select('*').eq('id', leadId).maybeSingle();
@@ -59,11 +104,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Você não possui permissão para enviar mensagens.' }, { status: 403 });
     }
 
-    const body = await request.json().catch(() => ({})) as { leadId?: unknown; body?: unknown; conversationId?: unknown };
+    const body = await request.json().catch(() => ({})) as { leadId?: unknown; body?: unknown; conversationId?: unknown; fileId?: unknown };
     const leadId = String(body.leadId ?? '');
     const requestedConversationId = String(body.conversationId ?? '').trim();
     const text = String(body.body ?? '').trim().slice(0, 4096);
-    if (!leadId || !text) return NextResponse.json({ error: 'Mensagem inválida.' }, { status: 400 });
+    const fileId = String(body.fileId ?? '').trim();
+    if (!leadId || (!text && !fileId) || (fileId && text.length > 1024)) return NextResponse.json({ error: 'Confira o arquivo e a legenda (até 1.024 caracteres).' }, { status: 400 });
+    const item = fileId ? (await catalog(membership.organization_id,fileId))[0] : undefined;
+    if (fileId && !item) return NextResponse.json({error:'Arquivo indisponível.'},{status:409});
 
     const admin = createAdminClient();
     const { data: leadData } = await admin.from('leads').select('*')
@@ -81,6 +129,9 @@ export async function POST(request: Request) {
     if (!lead.phone) return NextResponse.json({ error: 'O contato não possui telefone válido.' }, { status: 400 });
 
     const canonicalizedFromLeadId = requestedLead.id !== lead.id ? requestedLead.id : null;
+    if (item && (lead.opt_out || requestedLead.opt_out || canonicalizedFromLeadId)) {
+      return NextResponse.json({error:'Confira o contato principal e a autorização para envio.'},{status:409});
+    }
     const isBroker = lead.kind === 'corretor';
     const isGeneral = lead.kind === 'geral';
     const sharedPlantaoContact = isBroker || isGeneral;
@@ -201,7 +252,17 @@ export async function POST(request: Request) {
     }
 
     const { provider, accessToken, phoneNumberId } = channelAccess(channel);
-    const result = await provider.sendText({
+    let link = '';
+    if (item) {
+      const signed = await admin.storage.from(item.file.storage_bucket).createSignedUrl(item.file.storage_path, 1800);
+      if (!signed.data?.signedUrl || signed.error) throw new Error('Não foi possível abrir o arquivo.');
+      link = signed.data.signedUrl;
+    }
+    const displayBody = item ? ['[' + item.project + ' · ' + item.file.title + ']',text].filter(Boolean).join(' ') : text;
+    const result = item ? await provider.sendMedia({
+      phoneNumberId, accessToken, to: destination, type: item.type, link,
+      caption: text || undefined, filename: item.type === 'document' ? item.file.original_name : undefined,
+    }) : await provider.sendText({
       phoneNumberId,
       accessToken,
       to: destination,
@@ -217,9 +278,9 @@ export async function POST(request: Request) {
       wamid: result.messageId,
       direction: 'out',
       sender_kind: 'humano',
-      type: 'text',
-      body: text,
-      payload: { provider: result.raw, sender_user_id: user.id },
+      type: item?.type ?? 'text',
+      body: displayBody,
+      payload: { provider: result.raw, sender_user_id: user.id, development_file_id: item?.file.id },
       status: 'sent',
       category: 'service',
       sent_at: now,
@@ -242,10 +303,10 @@ export async function POST(request: Request) {
       direction: 'out',
       sender_kind: 'humano',
       sender_user_id: user.id,
-      body: text,
+      body: displayBody,
       status: 'sent',
       whatsapp_message_id: result.messageId,
-      raw_payload: { category: 'service' },
+      raw_payload: { category: 'service', type: item?.type ?? 'text', development_file_id: item?.file.id },
     }).select('*').single();
     if (error) throw error;
 
@@ -278,7 +339,7 @@ export async function POST(request: Request) {
         : isGeneral
           ? 'Comercial respondeu ao contato geral pelo WhatsApp'
           : 'Consultor respondeu pelo WhatsApp',
-      description: text,
+      description: displayBody,
       metadata: { message_id: message.id, whatsapp_channel_id: channel.id, category: 'service', manual_takeover: sharedPlantaoContact },
     });
 

@@ -221,6 +221,17 @@ export function LeadDetail({
   const [tasks, setTasks] = useState(initialTasks);
   const [tab, setTab] = useState<Tab>(initialTab);
   const [text, setText] = useState("");
+  const [materials,setMaterials] = useState<{id:string;label:string}[]>([]);
+  const [fileId,setFileId] = useState("");
+  useEffect(() => {
+    if (!canEdit || tab !== "whatsapp") return;
+    const controller = new AbortController();
+    fetch("/api/whatsapp/send",{signal:controller.signal,cache:"no-store"})
+      .then(r => r.ok ? r.json() : null)
+      .then(data => { if (!controller.signal.aborted) setMaterials(data?.files ?? []); })
+      .catch(() => { if (!controller.signal.aborted) setMaterials([]); });
+    return () => controller.abort();
+  },[canEdit,tab,lead.id]);
   const [note, setNote] = useState("");
   const [nextAction, setNextAction] = useState("");
   const [nextActionDue, setNextActionDue] = useState("");
@@ -800,7 +811,7 @@ export function LeadDetail({
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const body = text.trim();
-    if (!canEdit || !body) return;
+    if (!canEdit || loading || (!body && !fileId)) return;
     if (!windowOpen) {
       setError(OUTSIDE_WINDOW_MESSAGE);
       return;
@@ -811,8 +822,10 @@ export function LeadDetail({
       const payload = await requestJson("/api/whatsapp/send", "POST", {
         leadId: lead.id,
         body,
+        fileId,
       });
       setText("");
+      setFileId("");
       if (payload.message) applyMessages([payload.message]);
     } catch (cause) {
       setError(
@@ -1543,11 +1556,19 @@ export function LeadDetail({
                   </span>
                 </div>
               ) : (
+                <div>
+                {materials.length > 0 && <select className="input" aria-label="Arquivo do empreendimento"
+                  style={{width:"100%",maxWidth:"100%"}} value={fileId} disabled={loading}
+                  onChange={e=>setFileId(e.target.value)}>
+                  <option value="">Anexar arquivo do empreendimento…</option>
+                  {materials.map(file=><option key={file.id} value={file.id}>{file.label}</option>)}
+                </select>}
                 <form className="composer" onSubmit={sendMessage}>
                   <textarea
                     value={text}
                     onChange={(event) => setText(event.target.value)}
-                    placeholder="Escreva uma mensagem…"
+                    maxLength={fileId ? 1024 : 4096}
+                    placeholder={fileId ? "Legenda opcional…" : "Escreva uma mensagem…"}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" && !event.shiftKey) {
                         event.preventDefault();
@@ -1556,9 +1577,10 @@ export function LeadDetail({
                     }}
                   />
                   <button className="btn btn-primary" disabled={loading}>
-                    {loading ? "Enviando…" : "Enviar"}
+                    {loading ? "Enviando…" : fileId ? "Enviar arquivo" : "Enviar"}
                   </button>
                 </form>
+                </div>
               )}
             </div>
           )}
