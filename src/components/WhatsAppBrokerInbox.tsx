@@ -4,6 +4,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { displayPhone, initials } from '@/lib/format';
+import { isCustomerServiceWindowOpen } from '@/lib/whatsapp/window';
 
 type Channel = {
   id: string;
@@ -42,6 +43,7 @@ type Conversation = {
   channelDisplayPhone: string | null;
   channelSlotLabel: string | null;
   contactWaId: string;
+  webReplyUrl: string | null;
   leadId: string | null;
   name: string;
   phone: string;
@@ -206,6 +208,62 @@ function mergeMessages(first: InboxMessage[], second: InboxMessage[]) {
   return [...map.values()].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 }
 
+function WebReply({ url, channel, draft, setDraft }: {
+  url: string;
+  channel: string;
+  draft: string;
+  setDraft: (value: string) => void;
+}) {
+  const [state, setState] = useState<'idle' | 'copying' | 'copied' | 'manual'>('idle');
+  const editor = useRef<HTMLTextAreaElement>(null);
+
+  async function copyAndOpen() {
+    if (!draft.trim() || state === 'copying') return;
+    setState('copying');
+    try {
+      await navigator.clipboard.writeText(draft.trim());
+    } catch {
+      setState('manual');
+      editor.current?.select();
+      return;
+    }
+    // A conversation change unmounts this editor while clipboard permission is pending.
+    if (!editor.current) return;
+    setDraft('');
+    setState('copied');
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  return <div className="web-reply">
+    <label>
+      <strong>Continuar pelo WhatsApp Web</strong>
+      <textarea ref={editor} rows={2} value={draft} readOnly={state === 'copying'}
+        placeholder="Escreva sua resposta para copiar"
+        onChange={(event) => { setState('idle'); setDraft(event.target.value); }} />
+    </label>
+    <div className="web-actions">
+      <span role="status">
+        {state === 'manual' && 'Copie o texto selecionado e abra a conversa. '}
+        {state === 'copied' && 'Texto copiado. '}
+        Confira a conta <b>{channel}</b> e o contato antes de {draft.trim() || state === 'copied' ? 'colar e enviar' : 'enviar'}.
+      </span>
+      {state === 'manual' || state === 'copied' || !draft.trim()
+        ? <a href={url} target="_blank" rel="noopener noreferrer">Abrir WhatsApp Web ↗</a>
+        : <button type="button" disabled={state === 'copying'} onClick={copyAndOpen}>
+          {state === 'copying' ? 'Copiando…' : 'Copiar e abrir WhatsApp Web ↗'}
+        </button>}
+    </div>
+    <style jsx>{`
+      .web-reply{position:relative;background:var(--sunken);padding:12px 14px;border-top:1px solid #ddd7cf;font-size:12px}
+      textarea{display:block;width:100%;box-sizing:border-box;resize:vertical;min-height:52px;max-height:140px;margin:8px 0;padding:10px 12px;border:1px solid #d5d1cb;border-radius:10px;background:var(--panel);color:inherit;font:inherit;font-size:13px;line-height:1.4}
+      .web-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+      span{flex:1 1 230px;line-height:1.45;color:var(--ink-2)}
+      a,button{background:#12644e;color:white;border:0;border-radius:9px;padding:11px 13px;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+      a:hover,button:hover{background:#0b503e}
+    `}</style>
+  </div>;
+}
+
 export function WhatsAppBrokerInbox({ mode = 'commercial' }: { mode?: 'commercial' | 'ai' }) {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [channelFilter, setChannelFilter] = useState('all');
@@ -325,6 +383,7 @@ export function WhatsAppBrokerInbox({ mode = 'commercial' }: { mode?: 'commercia
         const nextSelected = payload.selectedConversationId || nextConversations[0]?.id || null;
         selectedIdRef.current = nextSelected;
         setSelectedId(nextSelected);
+        setText('');
         if (!nextSelected) {
           setMessages([]);
           setHasMoreMessages(false);
@@ -420,7 +479,7 @@ export function WhatsAppBrokerInbox({ mode = 'commercial' }: { mode?: 'commercia
     ].some((value) => String(value || '').toLowerCase().includes(needle)));
   }, [conversations, search]);
 
-  const windowOpen = Boolean(selected?.windowExpiresAt && new Date(selected.windowExpiresAt).getTime() > nowMs);
+  const windowOpen = nowMs > 0 && isCustomerServiceWindowOpen(selected?.windowExpiresAt, nowMs);
 
   const prefetchConversation = useCallback((conversationId: string) => {
     if (messageCache.current.has(conversationId) || conversationId === selectedIdRef.current) return;
@@ -447,6 +506,10 @@ export function WhatsAppBrokerInbox({ mode = 'commercial' }: { mode?: 'commercia
   async function send(event: FormEvent) {
     event.preventDefault();
     if (!selected?.leadId || !text.trim() || sending) return;
+    if (!isCustomerServiceWindowOpen(selected.windowExpiresAt)) {
+      setNowMs(Date.now());
+      return;
+    }
     const body = text.trim();
     setSending(true);
     setError('');
@@ -458,7 +521,7 @@ export function WhatsAppBrokerInbox({ mode = 'commercial' }: { mode?: 'commercia
       });
       const payload = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(payload.error || 'Não foi possível enviar a mensagem.');
-      setText('');
+      if (selectedIdRef.current === selected.id) setText('');
 
       const now = new Date().toISOString();
       setConversations((current) => current.map((conversation) => conversation.id === selected.id ? {
@@ -508,6 +571,7 @@ export function WhatsAppBrokerInbox({ mode = 'commercial' }: { mode?: 'commercia
 
   function chooseChannel(nextChannel: string) {
     if (nextChannel === channelFilter) return;
+    setText('');
     selectedIdRef.current = null;
     setSelectedId(null);
     setMessages([]);
@@ -624,6 +688,9 @@ export function WhatsAppBrokerInbox({ mode = 'commercial' }: { mode?: 'commercia
             <span>🤖 Esta conversa está sob atendimento da {selected.kind === 'corretor' ? 'Plantão' : 'Nara'}.</span>
             {selected.leadId && <Link href={`/leads/${selected.leadId}`}>Abrir lead</Link>}
           </div>
+        ) : nowMs > 0 && !windowOpen && selected.webReplyUrl && !sending ? (
+          <WebReply key={selected.id + selected.webReplyUrl} url={selected.webReplyUrl}
+            channel={selected.channelLabel} draft={text} setDraft={setText} />
         ) : (
           <>
             <form className="broker-composer" onSubmit={send}>
@@ -642,7 +709,7 @@ export function WhatsAppBrokerInbox({ mode = 'commercial' }: { mode?: 'commercia
               />
               <button type="submit" disabled={!windowOpen || !selected.leadId || !text.trim() || sending}>{sending ? '…' : '➤'}</button>
             </form>
-            {!windowOpen && <div className="broker-window-note">Para responder por aqui fora da janela de 24h, é necessário usar um modelo aprovado. Pelo aplicativo WhatsApp Business você continua podendo atender normalmente.</div>}
+            {!windowOpen && !sending && <div className="broker-window-note">Janela fechada. Confira o canal, o cadastro e a permissão de contato antes de usar um modelo aprovado.</div>}
           </>
         )}
       </>}
