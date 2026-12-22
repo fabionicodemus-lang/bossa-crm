@@ -47,7 +47,28 @@ export function responseSettlement(payload: ProviderResponse, requestedModel: st
       + output * rates.output * (long ? 1.5 : 1)) / 1e6).toFixed(8));
   return { actualUsd, model, requestId: payload.id ?? null, input: input ?? 0, output: output ?? 0, cached };
 }
+/** Análises internas têm teto próprio: o restante do limite diário fica para Nara e Plantão. */
+export const BACKGROUND_BUDGET_SHARE = 0.4;
+const BACKGROUND_AREAS = ['inteligencia_comercial', 'analise_corretores'];
+
+async function assertBackgroundBudget(admin: SupabaseClient, organizationId: string, estimate: number) {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  const [settings, usage] = await Promise.all([
+    admin.from('ai_budget_settings').select('daily_limit_usd').eq('organization_id', organizationId).maybeSingle(),
+    admin.rpc('ai_budget_usage', { p_org: organizationId, p_from: day, p_to: day }),
+  ]);
+  if (settings.error || usage.error) throw new AiBudgetError('Controle de orçamento IA indisponível; análise interna adiada.');
+  const limit = Number(settings.data?.daily_limit_usd ?? 1);
+  const used = ((usage.data ?? []) as Array<{ area: string; cost_usd: number | string }>)
+    .filter((row) => BACKGROUND_AREAS.includes(row.area))
+    .reduce((total, row) => total + Number(row.cost_usd || 0), 0);
+  if (used + estimate > limit * BACKGROUND_BUDGET_SHARE) {
+    throw new AiBudgetError('Análise interna adiada: o restante do limite diário está reservado ao atendimento.');
+  }
+}
+
 export async function reserveAiBudget(admin: SupabaseClient, organizationId: string, area: string, kind: string, model: string, estimate: number): Promise<string> {
+  if (BACKGROUND_AREAS.includes(area)) await assertBackgroundBudget(admin, organizationId, estimate);
   const { data, error } = await admin.rpc('reserve_ai_budget', {
     p_org: organizationId, p_area: area, p_kind: kind, p_model: model, p_estimate: roundUsd(estimate),
   });

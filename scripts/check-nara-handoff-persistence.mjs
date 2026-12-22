@@ -551,4 +551,29 @@ await check('Falha ao gravar passagem não cria fila de alerta nem retorna suces
   assert.equal(db.tables.client_handoff_alert_jobs.length, 0);
 });
 
+await check('Second handoff gets its own deadline instead of expiring immediately', async () => {
+  const db = createDb(); const old = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  Object.assign(db.tables.leads[0], { stage: 'nutricao_ativa', handoff_requested_at: old });
+  const message = 'Quero fazer uma proposta: 200 mil de entrada no Flow.';
+  await persist(db, financialTurn(message), message);
+  assert.equal(db.tables.leads[0].stage, 'passagem_pendente');
+  assert.ok(Date.now() - Date.parse(db.tables.leads[0].handoff_requested_at) < 60_000);
+  const first = db.tables.leads[0].handoff_requested_at;
+  await persist(db, financialTurn(message), message, 'inbound-2');
+  assert.equal(db.tables.leads[0].handoff_requested_at, first, 'a mesma passagem aberta conserva o prazo');
+});
+await check('Broker opportunity reaches a named salesperson once, without silencing Plantão', async () => {
+  const db = createDb();
+  Object.assign(db.tables.leads[0], { kind: 'corretor', stage: 'qualificacao_ia', metadata: {} });
+  const message = 'Estou com um cliente querendo visitar o Flow amanhã';
+  await persist(db, turn({ classification: 'negociando', handoff: true }), message);
+  assert.equal(db.tables.lead_handoffs[0].offered_to, 'salesperson-qa');
+  assert.equal(db.tables.lead_tasks[0].assigned_to, 'salesperson-qa');
+  assert.equal(db.tables.leads[0].owner_id, null);
+  assert.equal(aiCanReply(db.tables.leads[0]), true);
+  db.tables.lead_tasks[0].status = 'overdue';
+  await persist(db, turn({ classification: 'negociando', handoff: true }), message, 'inbound-2');
+  assert.equal(db.tables.lead_tasks.length, 1, 'tarefa vencida é reaproveitada, não duplicada');
+});
+
 console.log(`Passagem persistente: ${passed} verificações aprovadas. Fila simulada; nenhum alerta real enviado.`);

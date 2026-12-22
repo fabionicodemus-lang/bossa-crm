@@ -259,8 +259,8 @@ export async function GET(request: Request) {
     if (!membership) {
       return NextResponse.json({ error: 'Acesso não autorizado.' }, { status: 403 });
     }
-    if (scope === 'commercial' && membership.role !== 'admin') {
-      return NextResponse.json({ error: 'Apenas administradores podem acessar o WhatsApp Comercial.' }, { status: 403 });
+    if (scope === 'commercial' && !['admin', 'comercial'].includes(membership.role)) {
+      return NextResponse.json({ error: 'Apenas a equipe comercial pode acessar o WhatsApp Comercial.' }, { status: 403 });
     }
 
     const admin = createAdminClient();

@@ -237,14 +237,23 @@ export async function applyHybridDecision(args: {
   const roundRobinAssignee = clientHandoffSettings?.enabled && !postSaleHandoff
     ? await nextClientHandoffOwner(args.admin, args.organizationId, args.lead.id)
     : null;
+  // Corretor com oportunidade concreta também precisa de um responsável no CRM (Taís).
+  const brokerHandoffSettings = decision.handoffRequired
+    && args.lead.kind === 'corretor'
+    && args.lead.owner_mode !== 'human'
+    && !args.lead.owner_id
+    ? await loadClientHandoffSettings(args.admin, args.organizationId)
+    : null;
+  const brokerOwner = brokerHandoffSettings?.enabled ? brokerHandoffSettings : null;
   const designatedOwnerId = postSaleHandoff
     ? clientHandoffSettings?.secondary_owner_user_id ?? null
-    : roundRobinAssignee?.user_id ?? args.lead.owner_id;
+    : roundRobinAssignee?.user_id ?? args.lead.owner_id ?? brokerOwner?.primary_owner_user_id ?? null;
   const designatedOwnerName = postSaleHandoff
     ? clientHandoffSettings?.secondary_owner_name ?? 'Cíntia'
     : roundRobinAssignee?.owner_name
-      ?? (clientHandoffSettings?.enabled ? clientHandoffSettings.primary_owner_name : null);
-  const resolvedNextAction = designatedOwnerName && decision.handoffRequired && args.lead.kind === 'cliente'
+      ?? (clientHandoffSettings?.enabled ? clientHandoffSettings.primary_owner_name : null)
+      ?? (brokerOwner?.primary_owner_user_id ? brokerOwner.primary_owner_name : null);
+  const resolvedNextAction = designatedOwnerName && decision.handoffRequired && args.lead.kind !== 'geral'
     ? decision.nextAction.replace(/^Um consultor deve/i, `${designatedOwnerName} deve`)
     : decision.nextAction;
   const metadata = {
@@ -313,7 +322,10 @@ export async function applyHybridDecision(args: {
     if (args.turn.extracted.creci.trim()) updatePayload.creci = args.turn.extracted.creci.trim();
   }
   if (decision.handoffRequired && args.lead.owner_mode !== 'human') {
-    updatePayload.handoff_requested_at = args.lead.handoff_requested_at || now;
+    // O prazo pertence a esta passagem. Só reaproveita a data se a mesma ainda está aberta;
+    // a data de uma passagem anterior faria o worker expirar a nova em minutos.
+    updatePayload.handoff_requested_at = args.lead.stage === 'passagem_pendente' && args.lead.handoff_requested_at
+      ? args.lead.handoff_requested_at : now;
     if (args.lead.kind === 'cliente' && designatedOwnerId) {
       updatePayload.owner_id = designatedOwnerId;
     }
@@ -451,7 +463,7 @@ export async function applyHybridDecision(args: {
 
   if (decision.taskTitle && decision.taskDedupeKey) {
     const designatedHandoffTask = decision.handoffRequired
-      && args.lead.kind === 'cliente'
+      && args.lead.kind !== 'geral'
       && Boolean(designatedOwnerId);
     const task = {
       organization_id: args.organizationId,
@@ -493,7 +505,10 @@ export async function applyHybridDecision(args: {
       .select('id')
       .eq('lead_id', args.lead.id)
       .eq('dedupe_key', decision.taskDedupeKey)
-      .eq('status', 'pending')
+      // Vencida continua sendo a mesma pendência: sem isto cada mensagem criava outra tarefa.
+      .in('status', ['pending', 'overdue'])
+      .order('created_at', { ascending: false })
+      .limit(1)
       .maybeSingle();
     const taskQuery = existingTask?.id
       ? args.admin.from('lead_tasks').update(task).eq('id', existingTask.id)

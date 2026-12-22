@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { readNaraJourney } from '@/lib/nara-journey';
 import { tryRecordNaraFunnelEvent } from '@/lib/nara-funnel-events';
+import { PLANTAO_HUMAN_PAUSE_MS } from '@/lib/whatsapp/plantaoHumanPause';
 
 function dueFromNow(minutes: number): string {
   return new Date(Date.now() + minutes * 60_000).toISOString();
@@ -52,7 +53,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       owner_id: null,
       owner_mode: 'ai',
       stage: 'nutricao_ativa',
-      ai_enabled: !lead.opt_out && !lead.automation_paused,
+      ai_enabled: !lead.opt_out && (lead.kind === 'corretor' || !lead.automation_paused),
+      ...(lead.kind === 'corretor' ? { automation_paused: false, plantao_human_pause_until: null } : {}),
       next_action: 'Nara/Plantão reassumiu o contato após devolução do consultor.',
       next_action_type: 'resgate_ia',
       next_action_due_at: dueFromNow(24 * 60),
@@ -136,6 +138,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   // claim acceptance/transfer after another operator has already changed the lead.
   let leadQuery = supabase.from('leads').update({
     owner_id: ownerId, owner_mode: 'human', stage: humanStage, ai_enabled: false,
+    // Mesma regra de uma resposta humana: sem retorno em 30 minutos, o Plantão volta no horário dele.
+    ...(lead.kind === 'corretor' ? {
+      automation_paused: true,
+      plantao_human_pause_until: new Date(Date.now() + PLANTAO_HUMAN_PAUSE_MS).toISOString(),
+    } : {}),
     handoff_requested_at: acknowledgedByAssignee ? lead.handoff_requested_at || now : now,
     handoff_accepted_at: acknowledgedByAssignee ? now : null,
     last_human_activity_at: now,

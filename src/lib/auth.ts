@@ -65,6 +65,13 @@ export async function getCurrentContext(options: { redirectIfMissing?: boolean }
   return null;
 }
 
+/** Quem atende: administradores e comercial. Perfil de visualização fica de fora. */
+export async function requireCommercial() {
+  const context = await getCurrentContext();
+  if (!context || !['admin', 'comercial'].includes(context.role)) redirect('/dashboard');
+  return context;
+}
+
 export async function requireAdmin() {
   const context = await getCurrentContext();
   if (!context || context.role !== 'admin') redirect('/dashboard');

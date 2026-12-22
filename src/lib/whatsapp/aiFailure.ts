@@ -16,6 +16,23 @@ type FailureArgs = {
   error: unknown;
 };
 
+/** Espera antes de a equipe receber o WhatsApp: a retomada automática tem tempo de resolver sozinha. */
+const TEAM_ALERT_DELAY_MS = 10 * 60_000;
+
+function failureAlertKey(leadId: string, at: string) {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(at));
+  return `ai-failure:${leadId}:${day}`;
+}
+
+/** Quem responde pelo contato quando a IA falha. Nunca impede o registro da falha. */
+async function failureOwnerId(admin: AdminClient, lead: Lead): Promise<string | null> {
+  if (lead.owner_id) return lead.owner_id;
+  const { data, error } = await admin.from('client_handoff_settings')
+    .select('primary_owner_user_id').eq('organization_id', lead.organization_id).eq('enabled', true).maybeSingle();
+  if (error) console.error('[ai failure owner]', error.message);
+  return data?.primary_owner_user_id ?? null;
+}
+
 type PendingTask = {
   id: string;
 };
@@ -168,9 +185,33 @@ export async function handleAiFailure(args: FailureArgs) {
       ai_last_error_at: now,
       ai_failure_consecutive_count: failureCount,
       ai_failure_channel_id: args.channel.id,
+      ai_failure_previous_stage: args.lead.stage,
+      ai_failure_previous_pause_until: args.lead.plantao_human_pause_until ?? null,
     },
   }).eq('id', args.lead.id).eq('organization_id', args.channel.organization_id);
   if (leadError) console.error('[ai failure lead]', leadError.message);
+
+  const responsibleId = await failureOwnerId(args.admin, args.lead);
+  const isClient = args.lead.kind === 'cliente';
+  const alertDueAt = new Date(Date.parse(now) + TEAM_ALERT_DELAY_MS).toISOString();
+  const { error: alertError } = await args.admin.from('broker_after_hours_alert_jobs').upsert({
+    organization_id: args.channel.organization_id,
+    lead_id: args.lead.id,
+    alert_key: failureAlertKey(args.lead.id, now),
+    reason: isClient ? 'Cliente da Nara sem resposta da IA' : 'Corretor sem resposta da IA',
+    summary: 'A IA não conseguiu responder a última mensagem. Abra a conversa no CRM e assuma o atendimento.',
+    broker_name: `${isClient ? 'Cliente ' : ''}${args.lead.name?.trim() || 'Contato sem nome'}`,
+    broker_phone: args.lead.phone || 'Sem telefone',
+    status: 'queued',
+    // O worker só envia depois deste horário; a retomada bem-sucedida cancela o aviso.
+    updated_at: alertDueAt,
+  }, { onConflict: 'organization_id,alert_key', ignoreDuplicates: true });
+  if (alertError) console.error('[ai failure alert]', alertError.message);
+  // Nova falha no mesmo dia, depois de uma recuperação: reabre o aviso cancelado.
+  const { error: reopenError } = await args.admin.from('broker_after_hours_alert_jobs')
+    .update({ status: 'queued', updated_at: alertDueAt })
+    .eq('organization_id', args.channel.organization_id).eq('alert_key', failureAlertKey(args.lead.id, now)).eq('status', 'cancelled');
+  if (reopenError) console.error('[ai failure alert]', reopenError.message);
 
   await upsertPendingTask({
     admin: args.admin,
@@ -178,7 +219,8 @@ export async function handleAiFailure(args: FailureArgs) {
     leadId: args.lead.id,
     dedupeKey: 'system:ai-failure',
     payload: {
-      assigned_mode: 'manager',
+      assigned_to: responsibleId,
+      assigned_mode: responsibleId ? 'human' : 'manager',
       type: 'falha_ia',
       title: 'Assumir atendimento após falha da IA',
       description: technicalMessage,
@@ -241,12 +283,29 @@ export async function handleAiFailure(args: FailureArgs) {
   }
 }
 
+/** A IA voltou a responder este contato: encerra a pendência e o aviso que ainda não saiu. */
+async function resolveLeadAiFailure(admin: AdminClient, lead: Lead, succeededAt: string) {
+  const { data: current } = await admin.from('leads').select('metadata').eq('id', lead.id).maybeSingle();
+  const metadata = { ...((current?.metadata ?? lead.metadata ?? {}) as Record<string, unknown>) };
+  metadata.ai_attention_required = false;
+  delete metadata.ai_recovery;
+  const results = await Promise.all([
+    admin.from('leads').update({ metadata }).eq('id', lead.id),
+    admin.from('lead_tasks').update({ status: 'completed', completed_at: succeededAt })
+      .eq('lead_id', lead.id).eq('dedupe_key', 'system:ai-failure').in('status', ['pending', 'overdue']),
+    admin.from('broker_after_hours_alert_jobs').update({ status: 'cancelled' })
+      .eq('lead_id', lead.id).eq('status', 'queued').like('alert_key', 'ai-failure:%'),
+  ]);
+  for (const { error } of results) if (error) console.error('[ai failure resolve]', error.message);
+}
+
 export async function resolveAiChannelFailure(args: {
   admin: AdminClient;
   channel: WhatsAppChannelRecord;
   lead: Lead;
   succeededAt: string;
 }) {
+  if (args.lead.metadata?.ai_attention_required === true) await resolveLeadAiFailure(args.admin, args.lead, args.succeededAt);
   const dedupeKey = `system:ai-channel-failure:${args.channel.id}`;
   const existing = await findPendingTask({
     admin: args.admin,

@@ -1313,6 +1313,7 @@ async function runWithRetryAndFallback(
   // candidate), otherwise an apparently successful A/B run is not reproducible.
   const fallback = modelOverride ? null : configured.fallback;
   const errors: string[] = [];
+  let budgetError: AiBudgetError | null = null;
   const primaryOptions = { ...buildOptions(primary, false), budget };
 
   const tries = strategy === undefined ? 2 : 1;
@@ -1321,7 +1322,13 @@ async function runWithRetryAndFallback(
       return await runRequest(primaryOptions);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (error instanceof AiBudgetError) throw error;
+      if (error instanceof AiBudgetError) {
+        // Saldo insuficiente para o modelo mais caro: tenta o mais barato antes de silenciar.
+        if (modelOverride) throw error;
+        budgetError = error;
+        errors.push(`${primary}: ${message}`);
+        break;
+      }
       errors.push(`${primary} tentativa ${attempt + 1}: ${message}`);
       if (attempt + 1 < tries) await new Promise((resolve) => setTimeout(resolve, 800));
     }
@@ -1338,10 +1345,12 @@ async function runWithRetryAndFallback(
       return await runRequest({ ...buildOptions(fallback, true), budget });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (error instanceof AiBudgetError) throw error;
+      if (error instanceof AiBudgetError) budgetError = error;
       errors.push(`${fallback}: ${message}`);
     }
   }
+
+  if (budgetError) throw budgetError;
 
   throw new OpenAiExhaustedError(errors);
 }
@@ -1362,7 +1371,7 @@ async function summarizeOldHistory(
     requestKind: 'summary',
     compacted: true,
     fallbackUsed,
-    maxOutputTokens: 700,
+    maxOutputTokens: 1600,
     reasoningEffort: 'low',
     verbosity: 'low',
   }), 'background', undefined, budget);
@@ -1384,11 +1393,17 @@ export async function generateAiTurn(
   let effectiveHistory = history;
 
   if (history.length > MAX_HISTORY_BEFORE_COMPACTION) {
-    const compact = await summarizeOldHistory(history, context.budget);
-    summary = compact.summary;
-    effectiveHistory = compact.recent;
-    usageRecords.push(compact.usage);
-    compacted = true;
+    try {
+      const compact = await summarizeOldHistory(history, context.budget);
+      summary = compact.summary;
+      effectiveHistory = compact.recent;
+      usageRecords.push(compact.usage);
+      compacted = true;
+    } catch (error) {
+      // O resumo é auxiliar: sua falha nunca pode deixar o contato sem resposta.
+      console.warn('[openai context] resumo indisponível; seguindo com as mensagens recentes.', error);
+      effectiveHistory = history.slice(-MAX_HISTORY_BEFORE_COMPACTION);
+    }
   }
 
   const result = await runWithRetryAndFallback((model, fallbackUsed) => {

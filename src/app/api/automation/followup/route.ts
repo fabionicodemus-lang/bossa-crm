@@ -80,6 +80,41 @@ async function resolveEscalationOwner(admin: AdminClient, organizationId: string
   return adminMembership ? { userId: adminMembership.user_id, isCintia: false } : null;
 }
 
+/**
+ * Corretor é parceiro recorrente: silêncio de três dias não é abandono. A regra antiga
+ * o entregava à equipe e calava o Plantão. Devolve quem ficou nesse estado sem que
+ * ninguém tenha falado com ele; não envia mensagem, só volta a responder quando escrever.
+ */
+async function returnSilentBrokersToPlantao(admin: AdminClient, nowIso: string): Promise<number> {
+  const { data, error } = await admin.from('leads').select('id,organization_id,handoff_requested_at,last_human_activity_at')
+    .eq('kind', 'corretor').eq('stage', 'humano_ativo').eq('next_action_type', 'resgate_sem_resposta_3d')
+    .eq('automation_paused', false).eq('opt_out', false).is('handoff_accepted_at', null).is('archived_at', null)
+    .order('id').limit(200);
+  if (error) {
+    console.error('[followup broker return]', error.message);
+    return 0;
+  }
+  let returned = 0;
+  for (const broker of data ?? []) {
+    if (broker.last_human_activity_at && broker.handoff_requested_at
+      && Date.parse(broker.last_human_activity_at) > Date.parse(broker.handoff_requested_at)) continue;
+    const { data: changed, error: updateError } = await admin.from('leads').update({
+      stage: 'nutricao_ativa', owner_mode: 'ai', owner_id: null, ai_enabled: true, handoff_requested_at: null,
+      next_action: 'Plantão disponível para o próximo contato do corretor.', next_action_type: 'aguardar_corretor',
+      next_action_due_at: null,
+    }).eq('id', broker.id).eq('next_action_type', 'resgate_sem_resposta_3d').is('handoff_accepted_at', null)
+      .select('id').maybeSingle();
+    if (updateError) console.error('[followup broker return]', broker.id, updateError.message);
+    if (!changed) continue;
+    await admin.from('lead_handoffs').update({ status: 'cancelled', updated_at: nowIso })
+      .eq('lead_id', broker.id).eq('status', 'pending');
+    await admin.from('lead_tasks').update({ status: 'cancelled' }).eq('lead_id', broker.id)
+      .in('dedupe_key', ['human:cintia:no-response-3d', 'manager:human-overdue']).in('status', ['pending', 'overdue']);
+    returned += 1;
+  }
+  return returned;
+}
+
 async function runFollowupWorker() {
   const admin = createAdminClient();
   const nowDate = new Date();
@@ -95,10 +130,12 @@ async function runFollowupWorker() {
     future_reactivated: 0,
     ai_no_reply_escalated: 0,
     escalation_owner_missing: 0,
+    brokers_returned: 0,
   };
 
   summary.deferred_replies = await runDeferredNaraReplies(admin, nowDate);
   summary.nara_cadence = await runNaraFollowups(admin, nowDate);
+  summary.brokers_returned = await returnSilentBrokersToPlantao(admin, nowIso);
   const { data: activeCadences } = await admin.from('nara_followup_sequences')
     .select('id,lead_id,first_outbound_at,anchor_inbound_at,status').eq('status', 'active').limit(2000);
   const cadenceByLead = new Map((activeCadences ?? []).map((item) => [item.lead_id, item]));
@@ -241,7 +278,8 @@ async function runFollowupWorker() {
       || lastInboundAt <= (timestampMs(cadence.anchor_inbound_at) ?? 0));
     const waitingForCustomerReply = lastOutboundAt !== null
       && (lastInboundAt === null || lastInboundAt < lastOutboundAt);
-    const aiUnownedForThreeDays = lead.owner_mode === 'ai'
+    const aiUnownedForThreeDays = lead.kind !== 'corretor'
+      && lead.owner_mode === 'ai'
       && !lead.owner_id
       && AI_ACTIVE_STAGES.has(lead.stage)
       && (cadenceIsWaiting || staleAiLeadIds.has(lead.id));

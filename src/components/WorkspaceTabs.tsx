@@ -19,7 +19,7 @@ const groups = [
   [
     { href: "/conversas", label: "Conversas" },
     { href: "/ia", label: "Atendimento IA" },
-    { href: "/mensagens-corretores", label: "WhatsApp Comercial", admin: true },
+    { href: "/mensagens-corretores", label: "WhatsApp Comercial", edit: true },
     { href: "/transmissoes", label: "Transmissões e modelos" },
   ],
   [

@@ -7,6 +7,7 @@ export function makeDb(tables,options={}){
     lte(k,v){this.f.push(r=>r[k]!=null&&r[k]<=v);return this} lt(k,v){this.f.push(r=>r[k]!=null&&r[k]<v);return this}
     in(k,v){this.f.push(r=>v.includes(r[k]));return this} is(k,v){this.f.push(r=>r[k]==v);return this}
     contains(k,v){this.f.push(r=>Object.entries(v).every(([a,b])=>r[k]?.[a]===b));return this}
+    like(k,v){const start=v.replace(/%$/,'');this.f.push(r=>String(r[k]??'').startsWith(start));return this}
     not(){return this} or(){return this}
     order(k,o={}){this.ord=[k,o.ascending!==false];return this} limit(n){this.lim=n;return this}
     maybeSingle(){this.one=true;return this} single(){this.one=true;return this}

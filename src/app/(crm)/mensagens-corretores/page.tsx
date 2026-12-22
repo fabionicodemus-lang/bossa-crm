@@ -1,10 +1,10 @@
 import { PageTopbar } from '@/components/PageTopbar';
 import { WhatsAppBrokerInbox } from '@/components/WhatsAppBrokerInbox';
-import { requireAdmin } from '@/lib/auth';
+import { requireCommercial } from '@/lib/auth';
 import styles from './scrollFix.module.css';
 
 export default async function BrokerMessagesPage() {
-  await requireAdmin();
+  await requireCommercial();
 
   return <>
     <PageTopbar
