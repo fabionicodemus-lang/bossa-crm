@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { requestSmbAppDataSync } from '@/lib/whatsapp/coexistenceSync';
 import { ensureCoexistenceWebhookFields } from '@/lib/whatsapp/metaAppWebhook';
 import type { WhatsAppChannelRecord } from '@/lib/whatsapp/channelService';
+import { webReplyUrl } from '@/lib/whatsapp/webHandoff';
 
 export const runtime = 'nodejs';
 
@@ -225,12 +226,13 @@ async function loadMessages(args: {
   };
 }
 
-async function loadLeads(admin: AdminClient, leadIds: string[]) {
+async function loadLeads(admin: AdminClient, organizationId: string, leadIds: string[]) {
   const rows: Array<Record<string, unknown>> = [];
   for (let start = 0; start < leadIds.length; start += 100) {
     const ids = leadIds.slice(start, start + 100);
     const { data, error } = await admin.from('leads')
-      .select('id,name,phone,company,creci,stage,kind,owner_mode,ai_enabled,metadata,updated_at')
+      .select('id,name,phone,company,creci,stage,kind,owner_mode,ai_enabled,opt_out,archived_at')
+      .eq('organization_id', organizationId)
       .in('id', ids);
     if (error) throw error;
     rows.push(...(data ?? []));
@@ -385,7 +387,7 @@ export async function GET(request: Request) {
     }
 
     const leadIds = [...new Set(rawConversations.map((row) => row.lead_id).filter(Boolean))] as string[];
-    const leads = await loadLeads(admin, leadIds);
+    const leads = await loadLeads(admin, membership.organization_id, leadIds);
 
     const conversations = rawConversations.map((conversation) => {
       const lead = conversation.lead_id ? leads.get(String(conversation.lead_id)) : null;
@@ -418,6 +420,9 @@ export async function GET(request: Request) {
         channelDisplayPhone: conversationChannel?.display_phone_number ?? null,
         channelSlotLabel: conversationChannel?.slotLabel ?? null,
         contactWaId: conversation.contact_wa_id,
+        webReplyUrl: webReplyUrl({
+          scope, channel: conversationChannel, lead, contactWaId: conversation.contact_wa_id,
+        }),
         leadId: conversation.lead_id,
         name: leadName || conversation.contact_wa_id,
         phone: leadPhone || conversation.contact_wa_id,
