@@ -11,7 +11,7 @@ export type Step = {
   id:string;lead_id:string;family:string;revision:number;kind:Kind;created_at:string;
   unit_id:string|null;proposal_id:string|null;development_id:string;
   detail:{label:string;note:string;partner:boolean;reason?:string;number?:number;version?:number;
-    price?:number;unit?:string;contract?:string;receipt?:string;terms?:string;valid?:string;variant?:string;message?:string;due?:string;decision?:string;owner?:string;partnerId?:string};
+    price?:number;unit?:string;contract?:string;receipt?:string;terms?:string;valid?:string;variant?:string;message?:string;due?:string;decision?:string;owner?:string;partnerId?:string;signed?:string;paid?:string};
 };
 export const normalize=(s:string)=>s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/\s+/g,' ').trim();
 export const local=(date:Date)=>new Date(date.getTime()-10800000).toISOString().slice(0,16);

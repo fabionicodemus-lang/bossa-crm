@@ -56,7 +56,7 @@ assert.equal(view.simulations.length,3);
 assert.equal(summary().offers,0);
 const record=(args={},role='comercial')=>register(db,cycle,{organization:{id:'org'},role,userId:'test',fullName:'Operador'},
   {kind:'offer',project:'p',lead:'a',label:'caso A',note:'Autorização registrada',proposal:'doc',updated:'stamp',
-    partnerId:'partner',confirmed:true,cycle:'camp',revision:events.length,...args});
+    partnerId:'partner',signed:today,paid:today,confirmed:true,cycle:'camp',revision:events.length,...args});
 await assert.rejects(record({},'viewer'));
 await assert.rejects(record({confirmed:false}));
 await assert.rejects(record({updated:'old'}));
@@ -81,6 +81,7 @@ await assert.rejects(record({kind:'answer'}));
 await record({kind:'answer',decision:'Aceite',due:d(1)+'T11:00'},'admin');
 assert.equal(summary().pending.length,0);
 await assert.rejects(record({kind:'sale',contract:'doc-1'},'admin'));
+await assert.rejects(record({kind:'sale',contract:'doc-1',receipt:'pay-1',paid:d(-4)},'admin'));
 assert.equal(summary().brokerSales,0);
 await record({kind:'sale',contract:'doc-1',receipt:'pay-1'},'admin');
 assert.equal(summary().brokerSales,1);

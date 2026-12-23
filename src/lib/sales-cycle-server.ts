@@ -173,6 +173,7 @@ export async function register(db:SupabaseClient,c:Cycle,ctx:UserContext,b:Recor
     const {data:u}=await db.from('development_units').select('id,unit_code,status').eq('organization_id',org)
       .eq('development_id',b.project).eq('id',p.unit_id).maybeSingle();
     requireValue(u,'Unidade não localizada.');
+    requireValue(p.snapshot?.origin!=='corretor'||detail.partner,'Confira a origem. A proposta tem corretor vinculado.');
     requireValue(b.confirmed===true,'Confirme a evidência para registrar.');
     const offer=prior.filter(e=>e.kind==='offer').at(-1);
     if(kind==='offer'){
@@ -190,6 +191,12 @@ export async function register(db:SupabaseClient,c:Cycle,ctx:UserContext,b:Recor
         'Condição diferente da última oferta. Confira a versão e registre a revisão autorizada.');
       if(kind==='sale'){
         requireValue(!['cancelada','recusada','expirada'].includes(p.status),'Proposta encerrada.');
+        detail.signed=clean(b.signed,10);detail.paid=clean(b.paid,10);
+        for(const date of [detail.signed,detail.paid]){
+          requireValue(/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(Date.parse(date))&&
+            new Date(date).toISOString().slice(0,10)===date&&date>=c.starts_on&&date<=day(),
+            'Assinatura e compensação devem estar dentro da campanha e até hoje.');
+        }
         detail.contract=clean(b.contract,100);detail.receipt=clean(b.receipt,100);
         requireValue(detail.contract.length>3&&detail.receipt.length>3&&detail.receipt!==detail.contract,
           'Informe as referências do contrato assinado e do comprovante de entrada.');

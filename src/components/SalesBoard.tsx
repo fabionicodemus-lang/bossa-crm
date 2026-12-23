@@ -14,6 +14,7 @@ export function SalesBoard({admin,initial}:{admin:boolean;initial?:string}){
   const [data,setData]=useState<Board|null>(null);
   const [error,setError]=useState(''),[success,setSuccess]=useState('');
   const [filter,setFilter]=useState(''),[query,setQuery]=useState(''),[busy,setBusy]=useState(false);
+  const [partnerQuery,setPartnerQuery]=useState('');
   const [form,setForm]=useState(empty);
   const initialized=useRef(false),seq=useRef(0);
   const editor=useRef<HTMLFormElement>(null);
@@ -45,7 +46,7 @@ export function SalesBoard({admin,initial}:{admin:boolean;initial?:string}){
     return ()=>{clearTimeout(first);clearInterval(id);seq.current++};
   },[reload]);
   const start=(partial:Partial<typeof empty>)=>{
-    setError('');setSuccess('');setQuery('');editor.current?.reset();
+    setError('');setSuccess('');setQuery('');setPartnerQuery('');editor.current?.reset();
     setForm({...empty,...partial});
     editor.current?.scrollIntoView({behavior:'smooth',block:'center'});
   };
@@ -61,6 +62,8 @@ export function SalesBoard({admin,initial}:{admin:boolean;initial?:string}){
   const needsQuote=['offer','answer','sale'].includes(form.kind);
   const picked=proposals.find(p=>p.id===form.proposal);
   const activeLeads=leads.filter(l=>l.id===form.lead||normalize(l.name||'').includes(normalize(query)));
+  const chosen=leads.find(l=>l.id===form.lead);
+  const options=chosen?[chosen,...activeLeads.filter(l=>l.id!==chosen.id).slice(0,100)]:activeLeads.slice(0,100);
   const linked=form.revision>0;
   const direct=leads.find(l=>l.id===form.lead)?.kind==='cliente';
   const stale=(latest?.revision??0)!==form.revision||(needsQuote&&!!picked&&form.updated!==picked.updated_at);
@@ -78,7 +81,7 @@ export function SalesBoard({admin,initial}:{admin:boolean;initial?:string}){
     setBusy(true);setError('');setSuccess('');
     try{
       const res=await fetch('/api/metas',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({...form,due:['lost','sale'].includes(form.kind)?'':form.due,cycle:cycle.id,qualified:values.has('qualified'),confirmed:values.has('confirmed'),contract:values.get('contract'),receipt:values.get('receipt')})});
+        body:JSON.stringify({...form,due:['lost','sale'].includes(form.kind)?'':form.due,cycle:cycle.id,qualified:values.has('qualified'),confirmed:values.has('confirmed'),signed:values.get('signed'),paid:values.get('paid'),contract:values.get('contract'),receipt:values.get('receipt')})});
       if(!res.ok){const response=await res.json();setError(response.error||'Confira os dados.');return}
       setSuccess('Histórico atualizado · '+kindLabels[form.kind]);setForm(empty);setQuery('');editor.current?.reset();
       await reload();
@@ -154,11 +157,12 @@ export function SalesBoard({admin,initial}:{admin:boolean;initial?:string}){
         <label>Identificador da negociação<input className="input" required minLength={3} maxLength={90} placeholder="Código interno da família" readOnly={linked} value={form.label} onChange={e=>patch({label:e.target.value})}/></label>
         <label>Empreendimento<select className="select" required disabled={linked} value={form.project} onChange={e=>patch({project:e.target.value,proposal:'',updated:''})}>
           <option value="">Selecionar obra</option>{cycle.plan.targets.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-        {!linked&&<label>Localizar contato<input className="input" placeholder="Digite parte do nome" value={query} onChange={e=>{setQuery(e.target.value);patch({lead:'',proposal:'',message:'',partnerId:''})}}/></label>}
+        {!linked&&<label>Localizar contato<input className="input" placeholder="Digite o nome · até 100 resultados" value={query} onChange={e=>{setQuery(e.target.value);patch({lead:'',proposal:'',message:'',partnerId:''})}}/></label>}
         <label>Origem no CRM<select className="select" required disabled={linked} value={form.lead} onChange={e=>patch({lead:e.target.value,proposal:'',message:'',partnerId:''})}>
-          <option value="">Escolher contato</option>{activeLeads.map(l=><option key={l.id} value={l.id}>{l.name} · {l.kind} · {l.id.slice(-5)}{l.automation_paused?' · pausa manual':''}</option>)}</select></label>
-        {direct&&!linked&&<label>Corretor de origem, se houver<select className="select" value={form.partnerId} onChange={e=>patch({partnerId:e.target.value})}>
-          <option value="">Direto · conferir histórico antes de salvar</option>{leads.filter(l=>l.kind==='corretor').map(l=><option value={l.id} key={l.id}>{l.name} · {l.id.slice(-5)}</option>)}</select></label>}
+          <option value="">Escolher contato</option>{options.map(l=><option key={l.id} value={l.id}>{l.name} · {l.kind} · {l.id.slice(-5)}{l.automation_paused?' · pausa manual':''}</option>)}</select></label>
+        {direct&&!linked&&<><label>Buscar corretor de origem<input className="input" placeholder="Digite o nome do parceiro" value={partnerQuery} onChange={e=>{setPartnerQuery(e.target.value);patch({partnerId:''})}}/></label>
+          <label>Corretor de origem, se houver<select className="select" value={form.partnerId} onChange={e=>patch({partnerId:e.target.value})}>
+          <option value="">Direto · conferir histórico antes de salvar</option>{leads.filter(l=>l.kind==='corretor'&&normalize(l.name||'').includes(normalize(partnerQuery))).slice(0,100).map(l=><option value={l.id} key={l.id}>{l.name} · {l.id.slice(-5)}</option>)}</select></label></>}
         <label>Etapa<select className="select" value={form.kind} onChange={e=>patch({kind:e.target.value as Kind})}>
           {Object.entries(kindLabels).filter(([k])=>eligibleTransition(list,k as Kind,admin)).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></label>
         <label>Versão da abordagem<input className="input" maxLength={50} placeholder="Ex. vídeo da obra A" value={form.variant} onChange={e=>patch({variant:e.target.value})}/></label>
@@ -172,7 +176,9 @@ export function SalesBoard({admin,initial}:{admin:boolean;initial?:string}){
         {!['sale','lost'].includes(form.kind)&&<label>Próximo retorno em Brasília<input type="datetime-local" className="input" value={form.due}
           required={['qualified','answer'].includes(form.kind)} onChange={e=>patch({due:e.target.value})}/></label>}
         {form.kind==='sale'&&<><label>Referência do contrato assinado<input className="input" required minLength={4} name="contract"/></label>
-          <label>Referência da entrada compensada<input className="input" required minLength={4} name="receipt"/></label></>}
+          <label>Referência da entrada compensada<input className="input" required minLength={4} name="receipt"/></label>
+          <label>Data de assinatura<input className="input" type="date" min={cycle.starts_on} max={today} required name="signed"/></label>
+          <label>Data da compensação<input className="input" type="date" min={cycle.starts_on} max={today} required name="paid"/></label></>}
       </div>
       {needsQuote&&<p><Link href="/propostas">Editar em Propostas</Link>{picked&&<> · <a href={'/api/propostas/'+picked.id+'/pdf'} target="_blank" rel="noreferrer">Conferir PDF</a> · {picked.valid_until?'válida até '+short(picked.valid_until):'validade ausente'}</>}</p>}
       <label>Evidência e próximo passo<textarea className="input" required minLength={5} maxLength={350} rows={2} value={form.note} onChange={e=>patch({note:e.target.value})}/></label>
@@ -194,7 +200,7 @@ export function SalesBoard({admin,initial}:{admin:boolean;initial?:string}){
           {x.detail.due&&<> · Retornar em {when(x.detail.due)}</>}
           {x.detail.terms&&<details><summary>Pagamentos da versão · validade {short(x.detail.valid||'')}</summary>
             {(JSON.parse(x.detail.terms) as {label:string;quantity:number;amount:number;startDate:string}[]).map((i,j)=><div key={j}>{i.label} · {i.quantity} × {money(i.amount)} · início {i.startDate.split('-').reverse().join('/')}</div>)}</details>}
-          {x.detail.contract&&<> · Contrato {x.detail.contract} · Entrada {x.detail.receipt}</>}</div>)}
+          {x.detail.contract&&<> · Contrato {x.detail.contract} em {short(x.detail.signed||'')} · Entrada {x.detail.receipt} em {short(x.detail.paid||'')}</>}</div>)}
         {available&&!['lost','sale'].includes(e.kind)&&<button type="button" className="btn btn-ghost" onClick={()=>resume(e)}>Atualizar negociação</button>}
       </details>)}
       {!cases.length&&<p>O ciclo ainda não tem registros verificados.</p>}

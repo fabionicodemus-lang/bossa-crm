@@ -30,7 +30,7 @@
     "test:nara-language": "node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-nara-language.mjs",
     "test:nara-fixed-layer": "node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-nara-fixed-layer.mjs",
     "test:nara-price-levels": "node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-nara-price-levels.mjs",
-    "test:sales-cycle": "node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-sales-cycle.mjs && node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-broker-simulation.mjs",
+    "test:sales-cycle": "node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-sales-cycle.mjs && node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-broker-simulation.mjs && node scripts/check-sales-schema.mjs",
     "test:nara-unit-queries": "node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-nara-unit-queries.mjs && npm run test:sales-cycle",
     "test:nara-guardrails": "node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-nara-guardrails.mjs",
     "test:nara-dynamic-context": "node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-nara-dynamic-context.mjs",
