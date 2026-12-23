@@ -839,7 +839,7 @@ export async function processConversation(args: {
     if (topic) {
       const { data: units, error } = await args.admin.from('development_units')
         .select('status,developments!inner(name)').eq('organization_id', args.channel.organization_id)
-        .eq('unit_code', CAMPAIGN_UNIT).ilike('developments.name', '%flow%');
+        .ilike('unit_code', `%${CAMPAIGN_UNIT}%`).ilike('developments.name', '%flow%');
       if (error) console.error('[flow campaign unit]', error.message);
       campaignReply = flowCampaignReply(topic, units?.length === 1 && units[0].status === 'disponivel');
       turn.reply = campaignReply;

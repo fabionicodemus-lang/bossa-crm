@@ -37,7 +37,7 @@ export function flowCampaignTopic(request: string, lastReply = '', now = Date.no
   const flow = /\bflow\b/.test(s);
   if (!flow && /\b(?:alma|soul|seahouses)\b/.test(s)) return null;
 
-  const units = s.replace(/r\$ ?[\d.,]+/g, ' ').match(/\b\d{3,4}\b/g) ?? [];
+  const units: string[] = s.replace(/r\$ ?[\d.,]+/g, ' ').match(/\b\d{3,4}\b/g) ?? [];
   const price = /\b(?:condic\w*|valor\w*|preco|quanto|parcel\w*|pagamento|a vista|desconto|opc\w*|entrada|chaves|reforco\w*|campanha|oferta|promocao|tabela|disponivel)\b/.test(s);
   if (units.includes(CAMPAIGN_UNIT)) return price ? 'unit' : null;
   if (units.length) return null;
