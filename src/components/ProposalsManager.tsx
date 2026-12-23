@@ -445,13 +445,16 @@ export function ProposalsManager({
       let saved: Proposal;
       if (editingId) {
         const current = proposals.find((proposal) => proposal.id === editingId);
+        if (!current) throw new Error('Atualize a lista de propostas.');
         const { data, error: updateError } = await supabase.from('proposals')
           .update({ ...payload, version: (current?.version ?? 1) + 1 })
           .eq('id', editingId)
+          .eq('version', current.version).eq('updated_at', current.updated_at)
           .eq('organization_id', organizationId)
           .select('*')
-          .single();
+          .maybeSingle();
         if (updateError) throw updateError;
+        if (!data) throw new Error('Proposta alterada em outra janela. Atualize antes de salvar.');
         saved = data as Proposal;
       } else {
         const { data, error: insertError } = await supabase.from('proposals')
@@ -538,10 +541,12 @@ export function ProposalsManager({
       const { data, error: updateError } = await supabase.from('proposals')
         .update({ status: storedStatusOf(workflowStatus), snapshot, updated_by: currentUserId, version: proposal.version + 1 })
         .eq('id', proposal.id)
+        .eq('version', proposal.version).eq('updated_at', proposal.updated_at)
         .eq('organization_id', organizationId)
         .select('*')
-        .single();
+        .maybeSingle();
       if (updateError) throw updateError;
+      if (!data) throw new Error('Proposta alterada em outra janela. Atualize antes de mudar o status.');
       const updated = data as Proposal;
       setProposals((current) => current.map((item) => item.id === proposal.id ? updated : item));
       if (proposal.lead_id) {

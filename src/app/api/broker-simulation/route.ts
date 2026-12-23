@@ -15,7 +15,7 @@ export async function POST(request:Request){
     const units=await inventory(db,org);
     if(b.action==='create'){
       const unit=units.find(u=>u.id===b.unitId);
-      if(!unit||unit.updated_at!==b.version)throw Error('Atualize a tabela antes de simular.');
+      if(!unit||unit.updated_at!==b.version||unit.tableVersion!==b.tableVersion)throw Error('Atualize a tabela antes de simular.');
       await createQuote(db,org,lead.id,unit,b.terms,ctx.userId);
     }else if(b.action==='approve'||b.action==='decline'){
       await change(db,org,lead.id,b.id,b.action,ctx.userId,manager);

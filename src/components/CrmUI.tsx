@@ -777,7 +777,7 @@ function NotificationCenter() {
       window.dispatchEvent(new Event("crm:data-changed"));
       router.refresh();
       ui.notify({
-        message: item.kind === "task" ? "Tarefa aceita." : "Passagem aceita.",
+        message: item.source === "sales_cycle" ? "Aviso lido." : item.kind === "task" ? "Tarefa aceita." : "Passagem aceita.",
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível aceitar.");
@@ -839,7 +839,7 @@ function NotificationCenter() {
                       </div>
                       {item.body && <p>{item.body}</p>}
                       <div className="notification-source">
-                        {item.source === "nara"
+                        {item.source === "sales_cycle" ? "Metas comerciais" : item.source === "nara"
                           ? "Nara"
                           : item.source === "plantao"
                             ? "Plantão"
@@ -848,6 +848,7 @@ function NotificationCenter() {
                               : "Sistema"}
                       </div>
                       <div className="notification-actions">
+                        {item.source === "sales_cycle" && <button type="button" className="btn btn-ghost btn-sm" onClick={()=>{setOpen(false);router.push("/metas")}}>Abrir metas</button>}
                         {item.lead_id && (
                           <button
                             type="button"
@@ -868,7 +869,7 @@ function NotificationCenter() {
                         >
                           {busyId === item.id
                             ? "Aceitando…"
-                            : item.kind === "task"
+                            : item.source === "sales_cycle" ? "Marcar como lido" : item.kind === "task"
                               ? "Aceitar tarefa"
                               : action === "acknowledge_transfer"
                                 ? "Aceitar passagem"

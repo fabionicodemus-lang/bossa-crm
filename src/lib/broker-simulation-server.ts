@@ -1,4 +1,4 @@
-import {createHmac,randomUUID} from 'node:crypto';
+import {createHash,createHmac,randomUUID} from 'node:crypto';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {type Unit,type Terms,simulate,isSpecial,money} from './broker-simulation';
 
@@ -8,15 +8,16 @@ const kind = 'plantao_simulacao';
 const active = ['pending','overdue'];
 export async function inventory(db:SupabaseClient,org:string):Promise<Unit[]> {
   const [units,projects]=await Promise.all([
-    db.from('development_units').select('id,development_id,unit_code,list_price,entry_amount,installment_count,reinforcement_count,reinforcement_amount,keys_amount,updated_at').eq('organization_id',org).eq('status','disponivel').gt('list_price',0).order('unit_code'),
-    db.from('developments').select('id,name').eq('organization_id',org).eq('active',true)
+    db.from('development_units').select('id,development_id,unit_code,list_price,entry_amount,installment_count,reinforcement_count,reinforcement_amount,keys_amount,payment_plan,updated_at').eq('organization_id',org).eq('status','disponivel').gt('list_price',0).order('unit_code'),
+    db.from('developments').select('id,name,default_payment_plan').eq('organization_id',org).eq('active',true)
   ]);
   if(units.error||projects.error) throw Error('Estoque indisponível.');
   const cents=(n:number)=>Math.round(Number(n||0)*100);
   return (units.data||[]).flatMap(u=>{
     const d=projects.data?.find(p=>p.id===u.development_id);
     if(!d)return [];
-    return [{id:u.id,label:d.name+' · '+u.unit_code,updated_at:u.updated_at,terms:{
+    const tableVersion=createHash('sha256').update(JSON.stringify([d.default_payment_plan,u.payment_plan])).digest('hex');
+    return [{id:u.id,tableVersion,label:d.name+' · '+u.unit_code,updated_at:u.updated_at,terms:{
       price:cents(u.list_price),entry:cents(u.entry_amount),months:Number(u.installment_count||0),
       extras:Number(u.reinforcement_count||0),extra:u.reinforcement_count?cents(u.reinforcement_amount):0,keys:cents(u.keys_amount)
     }}];
@@ -80,7 +81,7 @@ export async function change(db:SupabaseClient,org:string,lead:string,id:string,
   if(sending ? q.state!=='ready' : (!manager||q.state!=='review'))throw Error('Ação sem autorização ou já realizada.');
   if(action!=='decline'){
     const u=(await inventory(db,org)).find(u=>u.id===q.unit.id);
-    if(!u||u.updated_at!==q.unit.updated_at||u.label!==q.unit.label||isSpecial(q.unit.terms,u))throw Error('Estoque ou tabela alterados. Refaça a simulação.');
+    if(!u||u.updated_at!==q.unit.updated_at||u.tableVersion!==q.unit.tableVersion||u.label!==q.unit.label||isSpecial(q.unit.terms,u))throw Error('Estoque ou tabela alterados. Refaça a simulação.');
   }
   const next:Quote=sending?{...q,state:'sending'}:{...q,state:action==='approve'?'ready':'declined',decision:new Date().toISOString(),approvedBy:action==='approve'?actor:undefined};
   const {data:changed,error}=await db.from('lead_tasks').update({

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {simulate,isSpecial} from '../src/lib/broker-simulation.ts';
-import {createQuote,listQuotes,change,finishQuote} from '../src/lib/broker-simulation-server.ts';
+import {inventory,createQuote,listQuotes,change,finishQuote} from '../src/lib/broker-simulation-server.ts';
 import {makeDb} from './nara-cadence/fakedb.mjs';
 process.env.CRON_SECRET='test-only';
 globalThis.NOW=Date.now();
@@ -16,7 +16,7 @@ for(const k of [0,1,2,31,35,36,100]){
 for(const changes of [{months:0},{entry:999999999},{extra:-1},{months:2.1},{price:NaN},{extras:0}])assert.throws(()=>simulate({...t,...changes}));
 const tables={lead_tasks:[],developments:[{id:'d',organization_id:'org',active:true,name:'Flow'}],development_units:[{id:'u',unit_code:'1802',development_id:'d',status:'disponivel',organization_id:'org',updated_at:'v1',list_price:986590,entry_amount:200000,installment_count:60,reinforcement_count:5,reinforcement_amount:59000,keys_amount:200000}]};
 const db=makeDb(tables);
-await createQuote(db,'org','lead',unit,t,'broker');
+await createQuote(db,'org','lead',(await inventory(db,'org'))[0],t,'broker');
 const row=tables.lead_tasks[0];
 const act=(action,manager=false)=>change(db,'org','lead',row.id,action,'actor',manager);
 const sync=()=>{row['metadata->>signature']=row.metadata.signature};
@@ -33,6 +33,9 @@ await act('approve',true);sync();
 tables.development_units[0].status='vendido';
 await assert.rejects(act('send'));
 tables.development_units[0].status='disponivel';
+tables.developments[0].default_payment_plan={revision:2};
+await assert.rejects(act('send'),/tabela alterados/);
+delete tables.developments[0].default_payment_plan;
 const q=await act('send');sync();
 await assert.rejects(act('send'));
 await finishQuote(db,q,'actor',new Date(NOW).toISOString());

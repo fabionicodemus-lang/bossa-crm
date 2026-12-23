@@ -1,5 +1,5 @@
 export type Terms = { price:number; entry:number; months:number; extras:number; extra:number; keys:number };
-export type Unit = { id:string; label:string; terms:Terms; updated_at:string };
+export type Unit = { id:string; label:string; terms:Terms; updated_at:string; tableVersion?:string };
 export const money = (v:number) => (v/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 export function simulate(t:Terms) {
   if (![t.price,t.entry,t.months,t.extras,t.extra,t.keys].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=1e12)

@@ -1,0 +1,24 @@
+.root{display:grid;gap:18px;max-width:1280px;margin:auto;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.root *{min-width:0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+.card{display:flex;flex-direction:column;align-items:stretch;padding:20px;gap:12px}
+.root h2,.root h3,.root p{margin:0}
+.root h2{font-size:21px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stats>div{border-top:2px solid #409687;padding:12px 0 0}
+.stats b{display:block;font-size:26px;line-height:1.3;font-variant-numeric:tabular-nums}
+.box,.alert{background:rgba(47,156,125,.11);border-inline-start:3px solid #31876e;padding:10px 14px;border-radius:5px}
+.alert{background:rgba(230,147,48,.13);border-color:#db8c2a}
+.root progress{width:100%;height:8px;accent-color:#25856d}
+.row{display:grid;grid-template-columns:1fr 3fr auto;align-items:center;gap:12px;border-bottom:1px solid #8884;padding:10px 0}
+.root details{border-top:1px solid #8884;padding:10px 0}
+.root summary{cursor:pointer;font-weight:600}
+.root details>*:not(summary){margin-top:8px}
+.root label{display:grid;gap:6px;font-weight:500;font-size:13px}
+.root label.check{display:flex;gap:10px;align-items:center}
+.root label.check input{width:18px;height:18px;flex:none}
+.root textarea{height:auto;padding:10px}
+.root a{text-decoration:underline;text-underline-offset:2px}
+.root button{align-self:flex-start}
+@media(max-width:850px){.grid,.row{grid-template-columns:1fr}.card{padding:15px}.root label select{max-width:100%}}

@@ -37,7 +37,7 @@ export function BrokerSimulation({leadId,canSend}:{leadId:string;canSend:boolean
         sent=true;
       }
       const r=await fetch('/api/broker-simulation',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({action:sent?'list':action,id,leadId,unitId:unit?.id,version:unit?.updated_at,terms})});
+        body:JSON.stringify({action:sent?'list':action,id,leadId,unitId:unit?.id,version:unit?.updated_at,tableVersion:unit?.tableVersion,terms})});
       const result=await r.json();
       if(!r.ok)throw Error(result.error||'Não foi possível carregar as simulações.');
       setData(result);select();
