@@ -110,23 +110,6 @@ function compactSummary(turn: AiTurn, lastUserMessage: string) {
   return String(lastUserMessage || '').trim().slice(0, 900);
 }
 
-export async function queueInboundProposal(admin: SupabaseClient, lead: Pick<Lead, 'id' | 'organization_id' | 'name' | 'phone' | 'enterprise'>, role: string, sourceId: string, text: string) {
-  const row = offerJob(lead, role, sourceId, text);
-  if (!row) return false;
-  // A retry, an enriched audio and a second AI pass share a single source ID.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const { error } = await admin.from('broker_after_hours_alert_jobs')
-        .upsert(row, { onConflict: 'organization_id,alert_key', ignoreDuplicates: true });
-      if (!error) return true;
-      console.error('[proposal queue]', sourceId, error.message);
-    } catch (error) {
-      console.error('[proposal queue]', sourceId, error);
-    }
-  }
-  return false;
-}
-
 /**
  * O corretor foi avisado de que a Taís vai responder, então o alerta sempre entra na fila,
  * em qualquer horário. Insistência aciona também a segunda responsável (chave "backup:").
@@ -162,6 +145,23 @@ export async function queuePlantaoHumanAlert(args: {
     }
   }
   return queued;
+}
+
+export async function queueInboundProposal(admin: SupabaseClient, lead: Pick<Lead, 'id' | 'organization_id' | 'name' | 'phone' | 'enterprise'>, role: string, sourceId: string, text: string) {
+  const row = offerJob(lead, role, sourceId, text);
+  if (!row) return false;
+  // A retry, an enriched audio and a second AI pass share a single source ID.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { error } = await admin.from('broker_after_hours_alert_jobs')
+        .upsert(row, { onConflict: 'organization_id,alert_key', ignoreDuplicates: true });
+      if (!error) return true;
+      console.error('[proposal queue]', sourceId, error.message);
+    } catch (error) {
+      console.error('[proposal queue]', sourceId, error);
+    }
+  }
+  return false;
 }
 
 export async function queueBrokerAfterHoursAlert(args: QueueArgs) {
