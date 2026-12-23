@@ -843,6 +843,8 @@ export async function processConversation(args: {
       if (error) console.error('[flow campaign unit]', error.message);
       campaignReply = flowCampaignReply(topic, units?.length === 1 && units[0].status === 'disponivel');
       turn.reply = campaignReply;
+      // Condição para outra unidade é estudada por uma pessoa; a IA não calcula valor.
+      if (topic === 'study') turn.handoff = true;
     }
   }
   // Antes de gravar a decisão: o que o Plantão não resolve vira passagem já nesta mensagem.

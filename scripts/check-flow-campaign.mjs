@@ -7,6 +7,10 @@ for (const q of ['A campanha do Flow ainda está valendo?', 'Tem bônus?', 'Qual
 for (const q of ['Qual a condição da 1802?', 'quanto está a 1802 à vista?', 'tem parcelado na 1802']) assert.equal(t(q), 'unit', q);
 for (const q of ['Tem campanha no Alma?', 'Valor da 2103?', 'Bom dia', 'Me manda a planta da 1802', 'Meu cliente oferece R$ 700 mil à vista na 1802', 'Me manda a tabela do Flow']) assert.equal(t(q), null, q);
 assert.equal(t('Sim, manda', reply('bonus', true)), 'unit'); assert.equal(t('Sim'), null);
+for (const q of ['Consegue condição especial na 2103?', 'Tem outra unidade com condição parecida com a 1802?', 'Tem desconto na 601?']) assert.equal(t(q), 'study', q);
+{ const turn = { reply: reply('study', true), handoff: true, attachment_ids: [], summary: '', next_action: '' };
+  assert.ok(guardPlantaoReply({ turn, request: 'Consegue condição especial na 2103?', history: [] }).alert);
+  assert.match(turn.reply, /valores proporcionais[\s\S]*passando seu pedido para a Taís/); }
 // Prazo: vale todo o dia 15/01 em Brasília.
 assert.equal(flowCampaignActive(Date.parse('2027-01-15T23:59:00-03:00')), true);
 assert.equal(topic('campanha do Flow?', '', Date.parse('2027-01-16T00:00:00-03:00')), null);
