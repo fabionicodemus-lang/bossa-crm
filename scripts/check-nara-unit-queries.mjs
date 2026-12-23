@@ -396,3 +396,18 @@ try {
 }
 
 console.log('Consultas da Nara validadas: identidade, isolamento, validade, nova consulta por turno e planos completos em centavos.');
+
+// Cadastro legado do Flow sem contagem de dormitórios. Não cotar duplex de
+// três suítes em resposta a uma consulta de dois dormitórios.
+{
+  const type = { ...typologies[0], name: 'Tipo 02', bedrooms:null, suites:null };
+  const dx = { ...type, id:'other', name:'Duplex 02', code:'DX23', private_area_m2:94 };
+  const store = new FakeSupabase({ developments, development_typologies:[type,dx],
+    development_units:[units[0],units[1],{...units[2],typology_id:'other',floor:21}] });
+  const query = content => loadNaraCommercialTurnContext(store,'org',{...lead,kind:'corretor'},[
+    {role:'user',content:'Preço do Flow 1101?'},{role:'assistant',content:'Vou conferir.'},{role:'user',content}]);
+  const result = await query('Tem duplex de dois dormitórios no Flow? E normal de dois dormitórios em andar alto, com entrada de 15 a 20%?');
+  assert.deepEqual(result.calls[0].result.map(x=>x.unidade),['1001','901']);
+  assert.equal((await query('Flow duplex de 2 dormitórios')).status,'empty');
+  assert.equal((await query('Flow duplex de três suítes')).calls[0].result[0].unidade,'1101');
+}

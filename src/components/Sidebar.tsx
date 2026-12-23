@@ -86,7 +86,7 @@ const links = [
     href: "/gestao",
     label: "Gestão",
     icon: ChartNoAxesCombined,
-    paths: ["/gestao", "/dashboard"],
+    paths: ["/gestao", "/dashboard", "/metas"],
   },
   {
     href: "/site",

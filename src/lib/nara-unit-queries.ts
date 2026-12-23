@@ -1,3 +1,4 @@
+import { PLANT_CATALOG } from './nara-plant-catalog';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Lead } from './types';
 import { isAssistedSaleSignal, isBrokerRoutingSignal, isCurrentCustomerSignal } from './nara-contact-routing';
@@ -102,6 +103,7 @@ export type NaraDevelopmentRange = {
 export type NaraApartmentFilters = {
   empreendimento: string;
   tipologia?: string | null;
+  preferir_alto?: boolean;
   andar_min?: number | null;
   andar_max?: number | null;
   valor_max?: number | null;
@@ -331,16 +333,20 @@ async function developmentTypologies(
   return (data ?? []) as TypologyRow[];
 }
 
-function typologyMatches(row: TypologyRow, requested: string): boolean {
+function typologyMatches(row: TypologyRow, requested: string, project: string): boolean {
   const target = normalizeText(requested);
-  if (!target) return true;
   const text = normalizeText(`${row.code} ${row.name}`);
-  if (text.includes(target) || target.includes(text)) return true;
-  const suites = target.match(/\b(\d+)\s*suite/)?.[1];
-  const bedrooms = target.match(/\b(\d+)\s*quarto/)?.[1];
-  if (suites && row.suites === Number(suites)) return true;
-  if (bedrooms && row.bedrooms === Number(bedrooms)) return true;
-  return false;
+  const duplex = /\b(?:duplex|dx\d+)\b/.test(text);
+  if (/\bduplex\b/.test(target) && !duplex) return false;
+  if (/\btipo comum\b/.test(target) && duplex) return false;
+  const number = target.match(/\b(\d+)\s*(suite|quarto|dormitorio)/);
+  if (!number) return !target || text.includes(target) || target.includes(text);
+  // Several legacy rows contain only a type code and area. Never carry a
+  // dimension across projects, or override a bedroom count from inventory.
+  const plan = PLANT_CATALOG.find(item => normalizeText(project).split(' ')[0] === item.development
+    && item.duplex === duplex && Math.abs(item.area - Number(row.private_area_m2)) <= 1.1);
+  const count = number[2] === 'suite' ? row.suites : row.bedrooms;
+  return (count ?? plan?.suites) === Number(number[1]);
 }
 
 function toOffer(
@@ -455,7 +461,7 @@ export async function buscarApartamentos(
 
   const typologies = await developmentTypologies(client, organizationId, development.id);
   const matchingTypologyIds = filters.tipologia
-    ? typologies.filter((row) => typologyMatches(row, filters.tipologia || '')).map((row) => row.id)
+    ? typologies.filter((row) => typologyMatches(row, filters.tipologia || '', development.name)).map((row) => row.id)
     : [];
   if (filters.tipologia && matchingTypologyIds.length === 0) return [];
 
@@ -481,14 +487,16 @@ export async function buscarApartamentos(
   const allRows = (data ?? []) as UnitRow[];
   const now = Date.now();
   const currentRows = allRows.filter((row) => priceRowIsCurrent(row, now));
-  const rows = currentRows.filter((row) => {
+  const eligible = currentRows.filter((row) => {
     if (!policy) return true;
     const baseCash = cashPriceCents(row, policy);
     const cash = baseCash !== null && relationship === 'direct_confirmed' && hasDirectPurchasePolicy(development.default_payment_plan)
       ? directPurchaseCents(baseCash) : baseCash;
     return cash !== null && (!Number.isFinite(filters.valor_max) || cash <= Number(filters.valor_max) * 100)
       && (!Number.isFinite(filters.entrada_max) || cash <= Number(filters.entrada_max) * 100);
-  }).slice(0, 3);
+  });
+  if (filters.preferir_alto) eligible.sort((a,b) => (b.floor ?? -1) - (a.floor ?? -1));
+  const rows = eligible.slice(0, 3);
   if (allRows.length && !currentRows.length) throw new NaraCommercialQueryIssue('error', 'invalid_or_expired_price_table',
     'As opções encontradas precisam de confirmação da tabela vigente. Não informe esses valores nem use ofertas antigas.');
   return offersFromRows(client, organizationId, development, rows, relationship);
@@ -677,9 +685,14 @@ function numberAfter(message: string, expression: RegExp): number | null {
 }
 
 function filtersFromMessage(enterprise: string, message: string): NaraApartmentFilters {
-  const normalized = normalizeText(message);
+  const normalized = normalizeText(message).replace(/\b(dois|duas|tres|quatro)\s+(?=(?:suites?|dorms?|dormitorios?|quartos?)\b)/g,
+    word => word.trim() === 'tres' ? '3 ' : word.trim() === 'quatro' ? '4 ' : '2 ');
   const suites = normalized.match(/\b(\d+)\s*suites?\b/)?.[1];
-  const bedrooms = normalized.match(/\b(\d+)\s*quartos?\b/)?.[1];
+  const bedrooms = normalized.match(/\b(\d+)\s*(?:quartos?|dormitorios?|dorms?)\b/)?.[1];
+  const size = suites ? `${suites} suítes` : bedrooms ? `${bedrooms} quartos` : '';
+  const regular = /\b(?:normal|convencional|apartamento tipo|apto tipo|sem duplex)\b/.test(normalized);
+  const duplex = /\bduplex\b/.test(normalized) && !regular;
+  const percentEntry = /\bentrada\D{0,16}\d+(?:[.,]\d+)?(?:\s*(?:a|e|ou|,|-)\s*\d+)?\s*(?:%|por cento)/.test(normalized);
   const exactFloor = normalized.match(/\b(?:andar|no)\s*(\d{1,2})\b/)?.[1];
   const aboveFloor = normalized.match(/\b(?:acima|a partir)\s+(?:do |de )?(\d{1,2})(?:o|º)?\s*andar\b/)?.[1];
   const belowFloor = normalized.match(/\b(?:ate|abaixo)\s+(?:o |do )?(\d{1,2})(?:o|º)?\s*andar\b/)?.[1];
@@ -696,11 +709,12 @@ function filtersFromMessage(enterprise: string, message: string): NaraApartmentF
     : null;
   return {
     empreendimento: enterprise,
-    tipologia: suites ? `${suites} suítes` : bedrooms ? `${bedrooms} quartos` : normalized.includes('duplex') ? 'duplex' : null,
+    tipologia: [duplex ? 'duplex' : regular && size ? 'tipo comum' : '',size].filter(Boolean).join(' ') || null,
+    ...(/\bandar(?:es)? altos?\b/.test(normalized) ? {preferir_alto:true} : {}),
     andar_min: aboveFloor ? Number(aboveFloor) : exactFloor ? Number(exactFloor) : null,
     andar_max: belowFloor ? Number(belowFloor) : exactFloor ? Number(exactFloor) : null,
     valor_max: valueByLabel ?? genericValue,
-    entrada_max: numberAfter(message, new RegExp(`\\bentrada\\D{0,16}${amountPattern}`)),
+    entrada_max: percentEntry ? null : numberAfter(message, new RegExp(`\\bentrada\\D{0,16}${amountPattern}`)),
   };
 }
 
@@ -711,7 +725,14 @@ function filtersFromConversation(enterprise: string, history: ChatMessage[]): Na
     const projects = mentionedEnterprises(message.content);
     if (projects.length > 1 || (projects.length === 1 && projects[0] !== enterprise)) continue;
     const current = filtersFromMessage(enterprise, message.content);
-    for (const key of ['tipologia', 'andar_min', 'andar_max', 'valor_max', 'entrada_max'] as const) {
+    if (current.tipologia) {
+      // A new search for a different plant must not inherit an old unit or budget.
+      if (result.tipologia && current.tipologia !== result.tipologia) {
+        delete result.andar_min; delete result.andar_max; delete result.valor_max;
+        delete result.entrada_max; delete result.preferir_alto;
+      }
+    }
+    for (const key of ['tipologia', 'preferir_alto', 'andar_min', 'andar_max', 'valor_max', 'entrada_max'] as const) {
       const value = current[key];
       if (value !== null && value !== undefined) Object.assign(result, { [key]: value });
     }
@@ -721,11 +742,11 @@ function filtersFromConversation(enterprise: string, history: ChatMessage[]): Na
 
 function hasCommercialSignal(message: string): boolean {
   if (/\b(?:parcelar|parcelad[oa]s?|parcelamento|pagar|formas? de pagamento|condicoes? de pagamento)\b/.test(normalizeText(message))) return true;
-  return /\b(precos?|prices?|precio|cuanto cuesta|how much|valor(?:es)?|quanto custa|quanto fica|quanto (?:ta|sai|e|esta|da)|(?:comeca|fica|sai|custa) (?:em |por )?quanto|cabe no bolso|valor total|o total|mais barat[oa]|orcamento|ate (?:r\$\s*)?\d|tenho (?:r\$\s*)?\d|faixa|a partir de|tabela|disponibilidade|disponive(?:l|is)|unidade|apto|apartamento|entrada|parcelas?|reforcos?|chaves|juros|correcao|desconto|pagamento|andar|suites?|quartos?|duplex|dolar|usd|euro|eur|moeda)\b/.test(normalizeText(message));
+  return /\b(precos?|prices?|precio|cuanto cuesta|how much|valor(?:es)?|quanto custa|quanto fica|quanto (?:ta|sai|e|esta|da)|(?:comeca|fica|sai|custa) (?:em |por )?quanto|cabe no bolso|valor total|o total|mais barat[oa]|orcamento|ate (?:r\$\s*)?\d|tenho (?:r\$\s*)?\d|faixa|a partir de|tabela|disponibilidade|disponive(?:l|is)|unidade|apto|apartamento|entrada|parcelas?|reforcos?|chaves|juros|correcao|desconto|pagamento|andar|suites?|quartos?|dormitorios?|dorms?|duplex|dolar|usd|euro|eur|moeda)\b/.test(normalizeText(message));
 }
 
 function asksForSpecificOptions(message: string): boolean {
-  return /\b(disponibilidade|disponive(?:l|is)|unidade|apto|apartamento|entrada|parcela|andar|suites?|quartos?|duplex|opcoes?)\b/.test(normalizeText(message));
+  return /\b(disponibilidade|disponive(?:l|is)|unidade|apto|apartamento|entrada|parcela|andar|suites?|quartos?|dormitorios?|dorms?|duplex|opcoes?)\b/.test(normalizeText(message));
 }
 
 
@@ -834,7 +855,7 @@ export async function loadNaraCommercialTurnContext(
     const enterprise = named.length > 1 ? '' : inferredEnterprise(lead, history);
     const referencesUnit = (/\b(essa|esse|dessa|desse|dela|dele|entrada|parcelas?|parcelar|parcelamento|parcelad[oa]s?|reforcos?|chaves|juros|correcao|pagamento|total|desconto|condicao|preco|valor|quanto|custa|cuesta|price|how much)\b/.test(normalizeText(latest)) || (continuesPriceConversation && (named.length === 1 || relationship === 'direct_confirmed')))
       && !/\b(outr[oa]s?|opcoes|alternativas|mais barat[oa]|mais car[oa])\b/.test(normalizeText(latest));
-    const unitCode = latestUnits[0] || (enterprise && referencesUnit ? unitInCurrentConversation(lead, history, enterprise) : '');
+    const unitCode = latestUnits[0] || (enterprise && referencesUnit && !filtersFromMessage(enterprise, latest).tipologia ? unitInCurrentConversation(lead, history, enterprise) : '');
 
     if (calls.length) {
       // Explicit comparisons were resolved above, each against its own current table.

@@ -11,6 +11,7 @@ const groups = [
     { href: "/gestao", label: "Visão geral" },
     { href: "/dashboard", label: "Indicadores" },
     { href: "/propostas", label: "Propostas" },
+    { href: "/metas", label: "Metas comerciais", edit: true },
   ],
   [
     { href: "/site", label: "Estatísticas", edit: true },
