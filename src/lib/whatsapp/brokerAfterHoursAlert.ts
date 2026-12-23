@@ -4,6 +4,8 @@ import type { HybridDecision } from '@/lib/hybrid';
 import type { Lead } from '@/lib/types';
 import { brokerInquiry, offerJob } from '../sales-conversation';
 import { plantaoCanReplyNow } from '@/lib/whatsapp/plantaoSchedule';
+import { backupHours } from '@/lib/whatsapp/plantaoAlertBackup';
+import type { PlantaoHumanAlert } from '@/lib/whatsapp/plantaoReplyGuard';
 
 type QueueArgs = {
   admin: SupabaseClient;
@@ -14,6 +16,7 @@ type QueueArgs = {
   lastUserMessage: string;
   brokerRequest?: string;
   sourceMessageId: string;
+  humanAlert?: PlantaoHumanAlert | null;
 };
 
 function normalize(value: string) {
@@ -124,11 +127,52 @@ export async function queueInboundProposal(admin: SupabaseClient, lead: Pick<Lea
   return false;
 }
 
+/**
+ * O corretor foi avisado de que a Taís vai responder, então o alerta sempre entra na fila,
+ * em qualquer horário. Insistência aciona também a segunda responsável (chave "backup:").
+ */
+export async function queuePlantaoHumanAlert(args: {
+  admin: SupabaseClient; organizationId: string; lead: Lead; turn: AiTurn;
+  alert: PlantaoHumanAlert; sourceMessageId: string;
+}) {
+  const bucket = Math.floor(Date.now() / (30 * 60_000));
+  const request = args.alert.request.replace(/\s+/g, ' ').trim().slice(-420);
+  const context = String(args.turn.summary || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const row = {
+    organization_id: args.organizationId,
+    lead_id: args.lead.id,
+    source_message_id: args.sourceMessageId,
+    reason: args.alert.reason,
+    summary: [request ? `Pedido: “${request}”` : '', context].filter(Boolean).join(' ') || 'Verificar conversa no CRM.',
+    broker_name: String(args.lead.name || '').trim() || 'Corretor sem nome',
+    broker_phone: String(args.lead.phone || '').trim() || 'Sem telefone',
+    status: 'queued',
+    updated_at: new Date().toISOString(),
+  };
+  const keys = args.alert.repeat
+    ? [`human2:${args.lead.id}:${bucket}`, ...(backupHours() ? [`backup:${args.lead.id}:${bucket}`] : [])]
+    : [`human:${args.lead.id}:${bucket}`];
+  let queued = true;
+  for (const alert_key of keys) {
+    const { error } = await args.admin.from('broker_after_hours_alert_jobs')
+      .upsert({ ...row, alert_key }, { onConflict: 'organization_id,alert_key', ignoreDuplicates: true });
+    if (error) {
+      queued = false;
+      console.error('[plantao human alert queue]', error.message);
+    }
+  }
+  return queued;
+}
+
 export async function queueBrokerAfterHoursAlert(args: QueueArgs) {
   if (args.lead.kind !== 'corretor') return { queued: false, reason: 'not_broker' };
 
   if (await queueInboundProposal(args.admin, args.lead, 'corretor', args.sourceMessageId, args.lastUserMessage)) {
     return { queued: true, reason: 'proposal' };
+  }
+  if (args.humanAlert) {
+    const queued = await queuePlantaoHumanAlert({ ...args, alert: args.humanAlert });
+    return { queued, reason: args.humanAlert.reason };
   }
   const request = args.brokerRequest || args.lastUserMessage;
   const inquiry = brokerInquiry(request);

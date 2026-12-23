@@ -49,7 +49,8 @@ import {
   type WhatsAppConversationRecord,
 } from '@/lib/whatsapp/channelService';
 import { autoRouteEarlyOperationalBroker } from '@/lib/whatsapp/contactKindAutoRouting';
-import { queueBrokerAfterHoursAlert, queueInboundProposal } from '@/lib/whatsapp/brokerAfterHoursAlert';
+import { queueBrokerAfterHoursAlert, queueInboundProposal, queuePlantaoHumanAlert } from '@/lib/whatsapp/brokerAfterHoursAlert';
+import { guardPlantaoReply } from '@/lib/whatsapp/plantaoReplyGuard';
 import { handleMixedPlantaoConversation } from '@/lib/whatsapp/plantaoMixedRouting';
 import {
   clientBroadcastBrokerSignal,
@@ -830,6 +831,10 @@ export async function processConversation(args: {
       if (turn.handoff) turn.next_action = 'Confirmar com o cliente o formato, o local ou acesso e o horário solicitado; ainda não há agendamento confirmado.';
     }
   }
+  // Antes de gravar a decisão: o que o Plantão não resolve vira passagem já nesta mensagem.
+  const brokerGuard = brokerConversation
+    ? guardPlantaoReply({ turn, request: brokerRequest || lastUserMessage, history: mergedHistoryRows })
+    : null;
   const decision = await applyHybridDecision({
     admin: args.admin,
     organizationId: args.channel.organization_id,
@@ -850,6 +855,7 @@ export async function processConversation(args: {
         decision,
         lastUserMessage,
         sourceMessageId: args.sourceMessageId,
+        humanAlert: brokerGuard?.alert,
       });
     } catch (error) {
       console.error('[plantao after-hours alert]', error);
@@ -955,6 +961,20 @@ export async function processConversation(args: {
     && (context.commercial || /R\$\s*\d/i.test(reply))) {
     context.commercial = await loadNaraCommercialTurnContext(args.admin, args.channel.organization_id, lead, history);
     reply = protectNaraCommercialReply(reply, history, context.commercial, { enterprise: lead.enterprise }).reply;
+  }
+  if (brokerGuard?.alert) {
+    // A conferência de preço pode reescrever o texto; o aviso ao corretor não pode se perder.
+    if (brokerGuard.notice && !reply.includes(brokerGuard.notice)) reply = `${reply}\n\n${brokerGuard.notice}`;
+  } else if (brokerGuard) {
+    // Arquivo que não saiu ou valor não confirmado também precisam de uma pessoa, não de um "o comercial verifica".
+    const finalTurn = { ...turn, reply, attachment_ids: [] };
+    const { alert } = guardPlantaoReply({ turn: finalTurn, request: brokerRequest || lastUserMessage, history: mergedHistoryRows });
+    if (alert) {
+      await queuePlantaoHumanAlert({ admin: args.admin, organizationId: args.channel.organization_id,
+        lead, turn: finalTurn, alert, sourceMessageId: args.sourceMessageId });
+      reply = finalTurn.reply;
+      if (!reply) return;
+    }
   }
   if (lead.kind === 'cliente' && naraReplyNeedsCommercialProtection(reply, history)) {
     context.commercial = await loadNaraCommercialTurnContext(

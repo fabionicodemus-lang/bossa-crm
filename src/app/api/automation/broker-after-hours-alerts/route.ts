@@ -5,6 +5,7 @@ import {
   findChannelById,
   type WhatsAppChannelRecord,
 } from '@/lib/whatsapp/channelService';
+import { queueUnansweredBackups } from '@/lib/whatsapp/plantaoAlertBackup';
 import { normalizeManualPhone } from '@/lib/whatsapp/utils';
 
 export const runtime = 'nodejs';
@@ -31,6 +32,8 @@ type AlertSettings = {
   organization_id: string;
   primary_owner_name: string;
   primary_owner_alert_phone: string | null;
+  secondary_owner_name: string | null;
+  secondary_owner_alert_phone: string | null;
   alert_sender_channel_id: string | null;
   enabled: boolean;
 };
@@ -179,6 +182,11 @@ async function syncTemplate(
 async function processJobs() {
   const admin = createAdminClient();
   const summary = { queued: 0, sent: 0, failed: 0, skipped: 0, template_pending: 0 };
+  try {
+    await queueUnansweredBackups(admin);
+  } catch (error) {
+    console.error('[plantao alert backup]', error);
+  }
 
   const { data: jobs, error: jobsError } = await admin
     .from('broker_after_hours_alert_jobs')
@@ -191,9 +199,11 @@ async function processJobs() {
   summary.queued = jobs?.length ?? 0;
 
   if (!jobs?.length) {
+    // A fila roda a cada minuto; a conferência do modelo na Meta continua a cada cinco.
+    if (new Date().getUTCMinutes() % 5 !== 0) return summary;
     const { data: settingsRows, error: settingsError } = await admin
       .from('client_handoff_settings')
-      .select('organization_id,primary_owner_name,primary_owner_alert_phone,alert_sender_channel_id,enabled')
+      .select('organization_id,primary_owner_name,primary_owner_alert_phone,secondary_owner_name,secondary_owner_alert_phone,alert_sender_channel_id,enabled')
       .eq('enabled', true);
     if (settingsError) throw settingsError;
 
@@ -227,7 +237,7 @@ async function processJobs() {
       if (settings === undefined) {
         const { data, error } = await admin
           .from('client_handoff_settings')
-          .select('organization_id,primary_owner_name,primary_owner_alert_phone,alert_sender_channel_id,enabled')
+          .select('organization_id,primary_owner_name,primary_owner_alert_phone,secondary_owner_name,secondary_owner_alert_phone,alert_sender_channel_id,enabled')
           .eq('organization_id', job.organization_id)
           .maybeSingle();
         if (error) throw error;
@@ -275,8 +285,10 @@ async function processJobs() {
       }
 
       const approvedTemplate = template;
-      const destination = normalizeManualPhone(settings.primary_owner_alert_phone ?? '');
-      if (!destination) throw new Error('Telefone da Taís não configurado para alertas.');
+      const backup = job.alert_key.startsWith('backup:');
+      const recipientName = backup ? settings.secondary_owner_name || 'segunda responsável' : 'Taís';
+      const destination = normalizeManualPhone((backup ? settings.secondary_owner_alert_phone : settings.primary_owner_alert_phone) ?? '');
+      if (!destination) throw new Error(`Telefone de ${recipientName} não configurado para alertas.`);
 
       const values = approvedTemplate.name === 'alerta_passagem_nara' ? [
         clean(job.broker_name).slice(0,140), clean(job.broker_phone).slice(0,60) + ' · ' + job.reason,
@@ -321,7 +333,7 @@ async function processJobs() {
           provider: result.raw,
           internal_notification: true,
           notification_kind: offer ? 'proposal_tais' : 'plantao_after_hours_opportunity',
-          recipient: 'tais',
+          recipient: backup ? 'segunda_responsavel' : 'tais',
           source_message_id: job.source_message_id,
           alert_job_id: job.id,
           template_name: String(approvedTemplate.name),
@@ -351,7 +363,7 @@ async function processJobs() {
           organization_id: job.organization_id,
           lead_id: job.lead_id,
           type: 'alerta_plantao_whatsapp_tais',
-          title: offer ? 'Aviso de proposta enviado para a Taís' : 'Alerta do Plantão enviado para a Taís',
+          title: offer ? 'Aviso de proposta enviado para a Taís' : `Alerta do Plantão enviado para ${recipientName}`,
           description: `${job.reason}: ${job.summary}`,
           metadata: {
             alert_job_id: job.id,

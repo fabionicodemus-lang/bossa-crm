@@ -24,7 +24,7 @@
     },
     {
       "path": "/api/automation/broker-after-hours-alerts",
-      "schedule": "*/5 * * * *"
+      "schedule": "* * * * *"
     },
     {
       "path": "/api/automation/plantao-human-pauses",
