@@ -50,6 +50,7 @@ import {
 } from '@/lib/whatsapp/channelService';
 import { autoRouteEarlyOperationalBroker } from '@/lib/whatsapp/contactKindAutoRouting';
 import { queueBrokerAfterHoursAlert, queueInboundProposal, queuePlantaoHumanAlert } from '@/lib/whatsapp/brokerAfterHoursAlert';
+import { CAMPAIGN_UNIT, flowCampaignActive, flowCampaignGuidance, flowCampaignReply, flowCampaignTopic } from '@/lib/flow-broker-campaign';
 import { guardPlantaoReply } from '@/lib/whatsapp/plantaoReplyGuard';
 import { handleMixedPlantaoConversation } from '@/lib/whatsapp/plantaoMixedRouting';
 import {
@@ -737,7 +738,7 @@ export async function processConversation(args: {
       brokerHint(args.admin,args.channel.organization_id,lead.id,brokerRequest),
     ]);
     context.commercial = commercial;
-    context.brokerGuidance = hint;
+    context.brokerGuidance = flowCampaignActive() ? `${hint}\n${flowCampaignGuidance()}` : hint;
     const eligibleFiles = (context.files ?? []).filter(file => matchesBrokerVideo(file, brokerRequest));
     context.files = rankAiFilesForConversation(eligibleFiles, history, lead, 60);
   }
@@ -829,6 +830,19 @@ export async function processConversation(args: {
       turn.stage = 'ia';
       turn.handoff = appointment.status === 'needs_details' && appointment.requiresHuman === true;
       if (turn.handoff) turn.next_action = 'Confirmar com o cliente o formato, o local ou acesso e o horário solicitado; ainda não há agendamento confirmado.';
+    }
+  }
+  let campaignReply = '';
+  if (brokerConversation) {
+    const lastReply = [...mergedHistoryRows].reverse().find((row) => row.direction === 'out')?.body ?? '';
+    const topic = flowCampaignTopic(brokerRequest || lastUserMessage, String(lastReply));
+    if (topic) {
+      const { data: units, error } = await args.admin.from('development_units')
+        .select('status,developments!inner(name)').eq('organization_id', args.channel.organization_id)
+        .eq('unit_code', CAMPAIGN_UNIT).ilike('developments.name', '%flow%');
+      if (error) console.error('[flow campaign unit]', error.message);
+      campaignReply = flowCampaignReply(topic, units?.length === 1 && units[0].status === 'disponivel');
+      turn.reply = campaignReply;
     }
   }
   // Antes de gravar a decisão: o que o Plantão não resolve vira passagem já nesta mensagem.
@@ -957,7 +971,7 @@ export async function processConversation(args: {
 
   // Re-read prices immediately before sending. Never authorize an offer using the
   // draft, prior messages, supervisor examples or the earlier lookup alone.
-  if (brokerConversation && naraReplyNeedsCommercialProtection(reply)
+  if (brokerConversation && !campaignReply && naraReplyNeedsCommercialProtection(reply)
     && (context.commercial || /R\$\s*\d/i.test(reply))) {
     context.commercial = await loadNaraCommercialTurnContext(args.admin, args.channel.organization_id, lead, history);
     reply = protectNaraCommercialReply(reply, history, context.commercial, { enterprise: lead.enterprise }).reply;

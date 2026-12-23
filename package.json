@@ -70,7 +70,7 @@
     "test:security:site": "node --experimental-strip-types scripts/security/check-site-api.mjs",
     "test:security": "npm run test:security:crm && npm run test:security:site && node scripts/security/check-spreadsheet-dependency.mjs",
     "test:ai-failure-recovery": "node --experimental-strip-types --experimental-loader ./scripts/ai-failure-recovery/loader.mjs scripts/ai-failure-recovery/check.mjs",
-    "test:plantao-reply-guard": "node --experimental-strip-types --experimental-loader ./scripts/plantao-reply-guard/loader.mjs scripts/plantao-reply-guard/check.mjs",
+    "test:plantao-reply-guard": "node --experimental-strip-types --experimental-loader ./scripts/plantao-reply-guard/loader.mjs scripts/plantao-reply-guard/check.mjs && node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-flow-campaign.mjs",
     "test:plantao-human-pause": "node --experimental-strip-types --experimental-loader ./scripts/plantao-human-pause/loader.mjs scripts/plantao-human-pause/check.mjs",
     "test:broadcast-audience": "node --experimental-strip-types --experimental-loader ./scripts/broadcast-audience/loader.mjs scripts/broadcast-audience/check.mjs",
     "test:ai-budget": "node --experimental-strip-types --experimental-loader ./scripts/ts-extension-loader.mjs scripts/check-ai-budget.mjs"
